@@ -20,8 +20,13 @@ RUN python -m pip install --no-cache-dir --upgrade \
         'pip==26.2.1' \
         'cryptography==50.0.1' \
         'h2==4.4.1' \
-        'nltk==3.10.3' \
-        'sqlparse==0.6.0'
+        'nltk==3.10.4' \
+        'sqlparse==0.6.0' \
+        'pillow==13.0.0' \
+        'filelock==4.2.1' \
+        'pyasn1==0.6.5' \
+        'certifi>=2026.10.18' \
+        'setuptools==84.1.0'
 
 # Copy your Python file into the image
 COPY evaluate_on_data.py /app/evaluate_on_data.py
