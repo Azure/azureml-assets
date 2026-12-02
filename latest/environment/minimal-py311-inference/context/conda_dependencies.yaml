@@ -8,6 +8,6 @@ dependencies:
 - pip:
   - azureml-inference-server-http==1.6.1
   - azure-storage-blob==12.31.1
-  - azure-identity==1.27.0
+  - azure-identity==1.27.1
   - numpy
   - joblib==1.6.0
