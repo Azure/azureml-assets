@@ -6,6 +6,7 @@
 import os
 from pathlib import Path
 from urllib.parse import urlparse
+from unittest.mock import patch
 
 import pytest
 from mock import MagicMock
@@ -144,21 +145,22 @@ def test__b64_from_url(mock_get_logger: MagicMock, monkeypatch, make_image_encod
         "socket.getaddrinfo",
         lambda host, port, **kwargs: [(2, 1, 6, "", ("93.184.216.34", port or 443))])
 
-    mock_get = MagicMock()
-    mock_get.status_code = 200
-    mock_get.content = b"MOCK_CONTENT_BYTES"
-    monkeypatch.setattr("requests.get", lambda url, **kwargs: mock_get)
+    import requests
 
-    encoding = image_encoder._b64_from_url(target_url)
-    assert encoding
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b"MOCK_CONTENT_BYTES"
+    response._content_consumed = True
 
-    mock_get.status_code = 404
-    mock_get.content = None
-    mock_get.reason = "mocked for testing purposes"
-    monkeypatch.setattr("requests.get", lambda url, **kwargs: mock_get)
+    with patch("requests.sessions.Session.send", return_value=response):
+        encoding = image_encoder._b64_from_url(target_url)
+        assert encoding
 
-    with pytest.raises(UnsuccessfulUrlResponse):
-        image_encoder._b64_from_url(target_url)
+        response.status_code = 404
+        response.reason = "mocked for testing purposes"
+
+        with pytest.raises(UnsuccessfulUrlResponse):
+            image_encoder._b64_from_url(target_url)
     assert mock_get_logger.info.called
     assert target_url in mock_get_logger.info.call_args.args[0]
 
@@ -209,6 +211,34 @@ def test__b64_from_url_rejects_unresolvable_host(monkeypatch, make_image_encoder
 
     with pytest.raises(UnsafeUrl):
         image_encoder._b64_from_url("https://does-not-resolve.example/image.png")
+
+
+@pytest.mark.parametrize("modifier_fixture,payload", [
+    ("make_vesta_image_modifier", {
+        "transcript": [{"type": "image", "data": "ImageUrl!https://images.example/image"}],
+    }),
+    ("make_vesta_chat_completion_image_modifier", {
+        "messages": [{"role": "user", "content": [{"image": "ImageUrl!https://images.example/image"}]}],
+    }),
+])
+def test_modifiers_reject_redirects(mock_get_logger, monkeypatch, request, modifier_fixture, payload):
+    """Both per-row schemas reject redirects instead of encoding a second destination's body."""
+    import requests
+
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [
+        (2, 1, 6, "", ("93.184.216.34", 443)),
+    ])
+    response = requests.Response()
+    response.status_code = 302
+    response.headers["Location"] = "http://127.0.0.1/private"
+    response._content = b""
+    response._content_consumed = True
+    modifier = request.getfixturevalue(modifier_fixture)()
+    with patch("requests.sessions.Session.send", return_value=response) as send:
+        with pytest.raises(VestaImageModificationException):
+            modifier.modify(payload)
+    assert send.call_count == 1
+    assert send.call_args.kwargs["allow_redirects"] is False
 
 
 def test_encode_b64_raw(mock_get_logger, make_image_encoder):

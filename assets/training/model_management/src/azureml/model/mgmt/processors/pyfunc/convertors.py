@@ -120,6 +120,8 @@ class PyFuncMLFLowConvertor(MLFLowConvertorInterface, ABC):
             is_finetuned_model=False,
             base_model_task=self._task
         ))
+        if code_path and any(os.path.basename(path) == "vision_utils.py" for path in code_path):
+            code_path = [*code_path, os.path.join(self.COMMON_DIR, "image_download.py")]
         mlflow.pyfunc.save_model(
             path=self._output_dir,
             python_model=mlflow_model_wrapper,
@@ -1291,6 +1293,7 @@ class HibouBMLFlowConvertor(PyFuncMLFLowConvertor):
         code_path = [
             os.path.join(self.MODEL_DIR, "hiboub_mlflow_wrapper.py"),
             os.path.join(self.MODEL_DIR, "config.py"),
+            os.path.join(self.COMMON_DIR, "vision_utils.py"),
         ]
         return code_path
 

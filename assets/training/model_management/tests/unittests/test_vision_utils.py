@@ -4,15 +4,20 @@
 """Test vision utility code."""
 
 import base64
+import importlib
 import os
 import pytest
 import requests
+import shutil
+import subprocess
+import sys
 import tempfile
 
 import pandas as pd
 
 from unittest.mock import patch
 from PIL import Image, ImageChops
+from pathlib import Path
 
 from azureml.model.mgmt.processors.common.vision_utils import (
     process_image, process_image_pandas_series, save_image, _is_valid_url
@@ -40,24 +45,23 @@ class TestVisionUtilities:
 
         assert process_image(image_bytes) == image_bytes
 
-    @patch("requests.get")
+    @patch("azureml.model.mgmt.processors.common.vision_utils.download_image")
     def test_process_image_url_successful(self, mock_requests_get):
         """Test process_image() with a 'correct' URL."""
         image_url = "http://microsoft.com/image.jpg"
         image_bytes = bytes([2, 3])
 
-        response = mock_requests_get.return_value
-        response.content = image_bytes
+        mock_requests_get.return_value = image_bytes
 
         assert process_image(image_url) == image_bytes
+        mock_requests_get.assert_called_once_with(image_url)
 
-    @patch("requests.get")
+    @patch("azureml.model.mgmt.processors.common.vision_utils.download_image")
     def test_process_image_url_unavailable(self, mock_requests_get):
         """Test process_image() with an 'incorrect' URL."""
         image_url = "http://microsoft.com/this_image_does_not_exist.jpg"
 
-        response = mock_requests_get.return_value
-        response.raise_for_status.side_effect = requests.exceptions.RequestException("Url unavailable.")
+        mock_requests_get.side_effect = requests.exceptions.RequestException("Url unavailable.")
 
         with pytest.raises(ValueError) as e:
             assert process_image(image_url)
@@ -118,3 +122,43 @@ class TestVisionUtilities:
     def test_is_valid_url_llava_example(self):
         """Test that the function validating the URL validates the LLaVA example URL."""
         assert _is_valid_url("https://llava-vl.github.io/static/images/view.jpg")
+
+
+@pytest.fixture(params=[
+    "azureml.model.mgmt.processors.common.vision_utils",
+    "azureml.model.mgmt.processors.pyfunc.virchow.vision_utils",
+    "azureml.model.mgmt.processors.pyfunc.hibou_b.vision_utils",
+])
+def vision_module(request):
+    """Load each independently maintained vision helper."""
+    return importlib.import_module(request.param)
+
+
+def test_all_vision_helpers_reject_internal_destinations(monkeypatch, vision_module):
+    """Every helper copy applies the public destination policy to the actual parsed host."""
+    monkeypatch.setattr("socket.getaddrinfo", lambda *args, **kwargs: [
+        (2, 1, 6, "", ("127.0.0.1", 80)),
+    ])
+
+    def fail_connect(*args, **kwargs):
+        raise AssertionError("Unsafe image must not create a socket")
+
+    monkeypatch.setattr("socket.socket", fail_connect)
+    with pytest.raises(ValueError, match="Unable to retrieve image"):
+        vision_module.process_image("http://127.0.0.1/private?image=example.com")
+
+    assert vision_module.process_image(b"image") == b"image"
+    assert vision_module.process_image(base64.b64encode(b"image").decode()) == b"image"
+
+
+def test_exported_helpers_import_without_model_management(tmp_path, vision_module):
+    """Exported code works without the azureml.model.mgmt package on the import path."""
+    shutil.copyfile(vision_module.__file__, tmp_path / "vision_utils.py")
+    helper = Path(vision_module.download_image.__code__.co_filename)
+    shutil.copyfile(helper, tmp_path / "image_download.py")
+    subprocess.run([
+        sys.executable, "-I", "-c",
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "from vision_utils import process_image; assert process_image('aW1hZ2U=') == b'image'",
+        str(tmp_path),
+    ], check=True, capture_output=True, text=True)
