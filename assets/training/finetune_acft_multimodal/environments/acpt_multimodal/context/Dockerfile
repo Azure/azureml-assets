@@ -1,7 +1,5 @@
 FROM mcr.microsoft.com/aifx/acpt/stable-ubuntu2204-cu126-py310-torch280:{{latest-image-tag:biweekly\.\d{6}\.\d{1}.*}}
 
-# IMPORTANT (2026-10-26): Python was upgraded from 3.10 to 3.11 for Pillow 13 security fixes.
-# Downstream users must update interpreter-specific paths, wheels, and compiled dependencies for Python 3.11.
 RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     rm -rf /opt/conda/envs/ptca/lib/python3.10 && \
     conda run -n ptca python -m pip install --upgrade --no-cache-dir \
@@ -11,52 +9,14 @@ RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     conda clean -a -y
 
 USER root
-# Apply Ubuntu security updates, including inherited base-image packages with
-# active USNs, and remove kernel development packages not required at runtime.
-RUN apt-get -y update && apt-get -y upgrade && \
-    apt-get -y install --only-upgrade \
-        dotnet-hostfxr-8.0 \
-        dotnet-runtime-8.0 \
-        dotnet-host-8.0 \
-        libperl5.34 \
-        perl \
-        perl-modules-5.34 \
-        perl-base \
-        libpng16-16 \
-        libcurl4 \
-        curl \
-        libcurl3-gnutls \
-        libssl-dev \
-        libssl3 \
-        openssl \
-        libudev1 \
-        udev \
-        libsystemd0 \
-        libc-bin \
-        libc6 \
-        locales \
-        python3.10 \
-        python3.10-minimal \
-        libpython3.10-minimal \
-        libpython3.10-stdlib \
-        openssh-client \
-        libgcrypt20 \
-        libevent-core-2.1-7 && \
-    apt-get -y purge 'linux-headers-*' 'linux-libc-dev' && \
+# Remove kernel development packages not required at runtime.
+RUN apt-get -y purge 'linux-headers-*' 'linux-libc-dev' && \
     apt-get -y autoremove && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# pip is installed by conda/bootstrap metadata, not pulled by a Python parent
-# package. Use conda for ptca so the conda-meta record is updated; --no-deps
-# avoids unrelated solver package churn.
-RUN conda install -n ptca -c conda-forge -y --no-deps "pip>=26.1.1" && \
-    conda clean -afy
-
-# Install required packages from pypi
 COPY requirements.txt .
 RUN pip install -r requirements.txt --no-cache-dir
-# Downgraded azureml-metrics, to prevent bug related to logger in azureml-metrics. Should be upgraded in next pypi release of acft-multimodal
-# Removing it from requirements.txt to avoid conflict with scikit-learn version
+# Pin azureml-metrics separately to avoid its logger regression and scikit-learn conflict.
 RUN pip install azureml-metrics==0.0.33 pyarrow==14.0.1
 
 RUN pip install azureml-acft-common-components=={{latest-pypi-version}}
@@ -146,16 +106,16 @@ RUN conda run -n ptca pip install --no-cache-dir --upgrade \
     --index-url https://download.pytorch.org/whl/cu126 \
     'torch==2.13.0+cu126' 'torchvision==0.28.0+cu126'
 
-# Reassert November 2026 vulnerability-report floors in the scanned Python prefix.
+# Keep the scanned Python prefix above required security floors.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'certifi>=2026.10.19' 'opentelemetry-api>=1.45.1' 'brotlicffi>=1.2.1.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/certifi-2024.7.4.dist-info && \
     rm -rf /opt/conda/lib/python3.14/site-packages/opentelemetry__api-1.43.0.dist-info
 
-# Reassert November 2026 OS-package floors for installed packages only.
+# Upgrade only installed packages still below current Ubuntu security floors.
 RUN set -eux; \
     apt-get update; \
-    security_packages="libbrotli1 dotnet-hostfxr-8.0"; \
+    security_packages="apt libapt-pkg6.0 binutils binutils-common binutils-x86-64-linux-gnu libbinutils libctf0 libctf-nobfd0 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0 libasound2 libasound2-data libc6 libc6-dev libc-bin libc-dev-bin locales libdw1 libelf1 libexpat1 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 libpcre2-8-0 libperl5.34 perl perl-base perl-modules-5.34 libssh-4 rsync"; \
     installed_packages=""; \
     for package in $security_packages; do \
         if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then \

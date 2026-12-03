@@ -1,7 +1,5 @@
 FROM mcr.microsoft.com/aifx/acpt/stable-ubuntu2204-cu126-py310-torch280:{{latest-image-tag:biweekly\.\d{6}\.\d{1}.*}}
 
-# IMPORTANT (2026-10-26): Python was upgraded from 3.10 to 3.11 for Pillow 13 security fixes.
-# Downstream users must update interpreter-specific paths, wheels, and compiled dependencies for Python 3.11.
 RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     rm -rf /opt/conda/envs/ptca/lib/python3.10 && \
     conda run -n ptca python -m pip install --upgrade --no-cache-dir \
@@ -11,45 +9,6 @@ RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     conda clean -a -y
 
 USER root
-
-# OS packages inherited from the ACPT base image but still below current
-# Ubuntu security versions; fixes USN-8678-1, USN-8670-2, USN-8651-1, USN-8675-1,
-# USN-8687-1, USN-8691-1, USN-8699-1, USN-8692-1, USN-8697-1, USN-8711-1,
-# USN-8710-1, USN-8721-1, USN-8736-1, USN-8737-1, USN-8740-1, and USN-8744-1.
-RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade \
-    libssl-dev \
-    libssl3 \
-    openssl \
-    libcurl4 \
-    curl \
-    libcurl3-gnutls \
-    libperl5.34 \
-    perl \
-    perl-modules-5.34 \
-    perl-base \
-    libp11-kit0 \
-    libattr1 \
-    libssh-4 \
-    diffutils \
-    coreutils \
-    libgcrypt20 \
-    libevent-core-2.1-7 \
-    libexpat1 \
-    libxml2 \
-    openssh-client \
-    libc6-dev \
-    libc-bin \
-    libc6 \
-    libc-dev-bin \
-    locales \
-    dotnet-runtime-8.0 \
-    dotnet-hostfxr-8.0 \
-    dotnet-host \
-    python3.10 \
-    python3.10-minimal \
-    libpython3.10-minimal \
-    libpython3.10-stdlib \
- && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 # openmim still imports pkg_resources, which is removed from setuptools>=82.
@@ -111,16 +70,17 @@ RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
            /opt/conda/conda-meta/msgpack-1.2.1-*.json \
            /opt/conda/conda-meta/msgpack-python-1.2.1-*.json
 
-# Reassert November 2026 vulnerability-report floors in the scanned Python prefix.
+# Keep the scanned Python prefix above required security floors.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'certifi>=2026.10.19' 'opentelemetry-api>=1.45.1' 'brotlicffi>=1.2.1.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/certifi-2024.7.4.dist-info && \
     rm -rf /opt/conda/lib/python3.14/site-packages/opentelemetry__api-1.43.0.dist-info
 
-# Reassert November 2026 OS-package floors for installed packages only.
+# Install the OpenCV runtime library, then upgrade installed packages below current security floors.
 RUN set -eux; \
     apt-get update; \
-    security_packages="apt libapt-pkg6.0 libpcre2-8-0 dotnet-host-8.0 libbrotli1 dotnet-hostfxr-8.0"; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libglib2.0-0; \
+    security_packages="apt libapt-pkg6.0 binutils binutils-common binutils-x86-64-linux-gnu libbinutils libctf0 libctf-nobfd0 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0 libasound2 libasound2-data libc6 libc6-dev libc-bin libc-dev-bin locales libdw1 libelf1 libexpat1 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 libpcre2-8-0 libperl5.34 perl perl-base perl-modules-5.34 libssh-4 rsync"; \
     installed_packages=""; \
     for package in $security_packages; do \
         if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then \

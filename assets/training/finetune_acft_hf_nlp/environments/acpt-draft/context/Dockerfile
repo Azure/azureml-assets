@@ -1,7 +1,5 @@
 FROM mcr.microsoft.com/aifx/acpt/stable-ubuntu2204-cu126-py310-torch280:{{latest-image-tag:biweekly\.\d{6}\.\d{1}.*}}
 
-# IMPORTANT (2026-10-26): Python was upgraded from 3.10 to 3.11 for Pillow 13 security fixes.
-# Downstream users must update interpreter-specific paths, wheels, and compiled dependencies for Python 3.11.
 RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     rm -rf /opt/conda/envs/ptca/lib/python3.10 && \
     conda run -n ptca python -m pip install --upgrade --no-cache-dir \
@@ -11,44 +9,6 @@ RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     conda clean -a -y
 USER root
 ENV PIP_PROGRESS_BAR=off
-
-# Apply current OS security updates and ensure required packages are installed.
-RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
-        libpam-runtime \
-        libpam0g \
-        libpam-modules \
-        libpam-modules-bin \
-        libc-bin \
-        libc-dev-bin \
-        libc6 \
-        libc6-dev \
-        locales \
-        libgnutls30 rsync \
-        dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0 \
-        libgcrypt20 \
-        liblzma5 xz-utils \
-        wget \
-        tar \
-        libkrb5support0 \
-        libgssapi-krb5-2 \
-        libk5crypto3 \
-        libkrb5-3 \
-        libsqlite3-0 \
-        libasound2 \
-        libasound2-data \
-        openssh-client \
-        libssl-dev \
-        libssl3 \
-        openssl \
-        libcurl4 \
-        curl \
-        libcurl3-gnutls \
-        libperl5.34 \
-        perl \
-        perl-modules-5.34 \
-        perl-base \
- && apt-get install -y --only-upgrade libsystemd0 libudev1 udev \
- && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 # GHSA-jx93-g359-86wm, GHSA-hvwj-8w5g-28rg: sglang vulnerabilities; patched in >=0.5.10
@@ -70,10 +30,10 @@ COPY requirements.txt .
 # sqlparse is a transitive dependency of MLflow in the ptca env; pinned to fix
 # GHSA-f2ff-p2ww-7p4p, GHSA-prg7-hcfm-mfcr, GHSA-3496-9g83-7v6x, and GHSA-pwgv-4x5q-6m9f.
 # Override vulnerable transitive dependencies in the base (Python 3.14) and ptca
-# (Python 3.10) environments because parent ranges permit older versions.
+# (Python 3.11) environments because parent ranges permit older versions.
 # Remove only obsolete pip/setuptools records and stale dependency SBOM metadata after upgrading.
-# virtualenv's PEP 770 SBOM advertises its Python 3.9 seed wheels, including pip 26.0.1,
-# even though this image's functional Python 3.10/3.14 pip installations are upgraded.
+# virtualenv's PEP 770 SBOM advertises bundled seed wheels, including pip 26.0.1,
+# even though this image's functional Python 3.11/3.14 pip installations are upgraded.
 RUN pip install -r requirements.txt --no-cache-dir \
  && pip install --no-cache-dir --force-reinstall "sglang>=0.5.10" \
  && pip install --no-cache-dir azureml-acft-common-components=={{latest-pypi-version}} \
@@ -126,16 +86,16 @@ COPY parse /opt/conda/envs/ptca/lib/python3.11/site-packages/specforge/data/pars
 # Reassert newly patched transitive dependencies after all package installs.
 RUN /opt/conda/envs/ptca/bin/python -m pip install --no-cache-dir --upgrade 'oauthlib>=4.0.0'
 
-# Reassert November 2026 vulnerability-report floors in the scanned Python prefix.
+# Keep the scanned Python prefix above required security floors.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'certifi>=2026.10.19' 'opentelemetry-api>=1.45.1' 'brotlicffi>=1.2.1.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/certifi-2024.7.4.dist-info && \
     rm -rf /opt/conda/lib/python3.14/site-packages/opentelemetry__api-1.43.0.dist-info
 
-# Reassert November 2026 OS-package floors for installed packages only.
+# Upgrade only installed packages still below current Ubuntu security floors.
 RUN set -eux; \
     apt-get update; \
-    security_packages="dotnet-hostfxr-8.0 libbrotli1"; \
+    security_packages="apt libapt-pkg6.0 binutils binutils-common binutils-x86-64-linux-gnu libbinutils libctf0 libctf-nobfd0 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0 libasound2 libasound2-data libc6 libc6-dev libc-bin libc-dev-bin locales libdw1 libelf1 libexpat1 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 libpcre2-8-0 libperl5.34 perl perl-base perl-modules-5.34 libssh-4 rsync"; \
     installed_packages=""; \
     for package in $security_packages; do \
         if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then \

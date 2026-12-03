@@ -1,7 +1,5 @@
 FROM mcr.microsoft.com/aifx/acpt/stable-ubuntu2204-cu126-py310-torch280:{{latest-image-tag:biweekly\.\d{6}\.\d{1}.*}}
 
-# IMPORTANT (2026-10-26): Python was upgraded from 3.10 to 3.11 for Pillow 13 security fixes.
-# Downstream users must update interpreter-specific paths, wheels, and compiled dependencies for Python 3.11.
 RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     rm -rf /opt/conda/envs/ptca/lib/python3.10 && \
     conda run -n ptca python -m pip install --upgrade --no-cache-dir \
@@ -11,25 +9,6 @@ RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     conda clean -a -y
 ARG VLLM_WHEEL=https://github.com/vllm-project/vllm/releases/download/v0.32.0/vllm-0.32.0%2Bcu129-cp38-abi3-manylinux_2_28_x86_64.whl
 USER root
-RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade --fix-missing || \
-    (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade) && \
-    apt-get autoremove -y && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /var/cache/apt/archives/*.deb
-# Security packages are not always picked up by apt-get upgrade, so install them explicitly.
-RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \
-        dotnet-hostfxr-8.0 dotnet-host-8.0 dotnet-runtime-8.0 \
-        libgcrypt20 \
-        tar libsqlite3-0 wget \
-        libkrb5support0 libgssapi-krb5-2 libk5crypto3 libkrb5-3 \
-        libevent-core-2.1-7 openssh-client \
-        perl perl-base perl-modules-5.34 libperl5.34 \
-        libc6 libc-bin libc6-dev libc-dev-bin locales \
-        python3.10 python3.10-minimal libpython3.10-minimal libpython3.10-stdlib && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 
 RUN pip install azureml-acft-common-components=={{latest-pypi-version}}
@@ -90,7 +69,7 @@ RUN pip install --no-cache-dir 'flash-attn-4>=4.0.0b9'
 # sqlparse>=0.6.0: pinned transitive dep of mlflow/azureml-mlflow; fixes GHSA-f2ff-p2ww-7p4p,
 #   GHSA-prg7-hcfm-mfcr, GHSA-3496-9g83-7v6x, and GHSA-pwgv-4x5q-6m9f.
 RUN pip install --upgrade 'cryptography>=48.0.1' 'pydantic-settings>=2.14.2' 'fastmcp>=3.2.0' 'Mako>=1.3.11' 'lxml>=6.1.0' 'transformers==5.12.1' 'GitPython>=3.1.47' 'pyOpenSSL>=26.0.0' 'starlette>=1.0.1' 'sqlparse>=0.6.0'
-# Base env (py3.14) and ptca env (py3.10) overrides for packages where every parent pins a loose floor.
+# Base env (py3.14) and ptca env (py3.11) overrides for packages where every parent pins a loose floor.
 # cryptography>=48.0.1 (base env, py3.14): GHSA-537c-gmf6-5ccf; direct override
 #   keeps the base env patched if later package resolution leaves an older copy.
 # python-dotenv>=1.2.2: GHSA-mf9w-mj56-hr94; transitive dep of pydantic-settings, uvicorn,
@@ -239,7 +218,7 @@ RUN conda clean -a -y && rm -rf /opt/miniconda/pkgs/ /opt/conda/pkgs/
 # Reassert newly patched transitive dependencies after all package installs.
 RUN /opt/conda/envs/ptca/bin/python -m pip install --no-cache-dir --upgrade 'oauthlib>=4.0.0'
 
-# Reassert November 2026 vulnerability-report floors in the scanned Python prefix.
+# Keep the scanned Python prefix above required security floors.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'certifi>=2026.10.19' 'opentelemetry-api>=1.45.1' 'brotlicffi>=1.2.1.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/certifi-2024.7.4.dist-info && \
@@ -247,10 +226,10 @@ RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
 RUN /opt/conda/envs/ptca/bin/python -m pip install --no-cache-dir --upgrade 'virtualenv>=21.14.9' && \
     rm -f /opt/conda/envs/ptca/lib/python3.11/site-packages/virtualenv-*.dist-info/sboms/virtualenv.cdx.json
 
-# Reassert November 2026 OS-package floors for installed packages only.
+# Upgrade only installed packages still below current Ubuntu security floors.
 RUN set -eux; \
     apt-get update; \
-    security_packages="apt libapt-pkg6.0 libpcre2-8-0 libc6 libc-bin libc6-dev libc-dev-bin locales perl perl-base perl-modules-5.34 libperl5.34 libbrotli1 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0"; \
+    security_packages="apt libapt-pkg6.0 binutils binutils-common binutils-x86-64-linux-gnu libbinutils libctf0 libctf-nobfd0 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0 libasound2 libasound2-data libc6 libc6-dev libc-bin libc-dev-bin locales libdw1 libelf1 libexpat1 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 libpcre2-8-0 libperl5.34 perl perl-base perl-modules-5.34 libssh-4 rsync"; \
     installed_packages=""; \
     for package in $security_packages; do \
         if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then \

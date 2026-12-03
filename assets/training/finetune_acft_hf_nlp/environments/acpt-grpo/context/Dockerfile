@@ -1,7 +1,5 @@
 FROM mcr.microsoft.com/aifx/acpt/stable-ubuntu2204-cu126-py310-torch280:{{latest-image-tag:biweekly\.\d{6}\.\d{1}.*}}
 
-# IMPORTANT (2026-10-26): Python was upgraded from 3.10 to 3.11 for Pillow 13 security fixes.
-# Downstream users must update interpreter-specific paths, wheels, and compiled dependencies for Python 3.11.
 RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     rm -rf /opt/conda/envs/ptca/lib/python3.10 && \
     conda run -n ptca python -m pip install --upgrade --no-cache-dir \
@@ -12,9 +10,6 @@ RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
 
 USER root
 ENV PIP_PROGRESS_BAR=off
-# Pull in latest OS security updates on top of the base image.
-RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -y -qq upgrade && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 RUN pip install -r requirements.txt --no-cache-dir
@@ -156,16 +151,16 @@ RUN find /opt/conda -type d \( -name 'setuptools-70.3.0.dist-info' -o -name 'msg
 # Reassert newly patched transitive dependencies after all package installs.
 RUN /opt/conda/envs/ptca/bin/python -m pip install --no-cache-dir --upgrade 'oauthlib>=4.0.0'
 
-# Reassert November 2026 vulnerability-report floors in the scanned Python prefix.
+# Keep the scanned Python prefix above required security floors.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'certifi>=2026.10.19' 'opentelemetry-api>=1.45.1' 'brotlicffi>=1.2.1.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/certifi-2024.7.4.dist-info && \
     rm -rf /opt/conda/lib/python3.14/site-packages/opentelemetry__api-1.43.0.dist-info
 
-# Reassert November 2026 OS-package floors for installed packages only.
+# Upgrade only installed packages still below current Ubuntu security floors.
 RUN set -eux; \
     apt-get update; \
-    security_packages="apt libapt-pkg6.0 libpcre2-8-0 libc6 libc-bin libc6-dev libc-dev-bin locales perl perl-base perl-modules-5.34 libperl5.34 libbrotli1 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0"; \
+    security_packages="apt libapt-pkg6.0 binutils binutils-common binutils-x86-64-linux-gnu libbinutils libctf0 libctf-nobfd0 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0 libasound2 libasound2-data libc6 libc6-dev libc-bin libc-dev-bin locales libdw1 libelf1 libexpat1 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 libpcre2-8-0 libperl5.34 perl perl-base perl-modules-5.34 libssh-4 rsync"; \
     installed_packages=""; \
     for package in $security_packages; do \
         if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then \

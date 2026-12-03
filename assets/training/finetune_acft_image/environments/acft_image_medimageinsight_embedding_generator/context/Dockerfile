@@ -1,7 +1,5 @@
 FROM mcr.microsoft.com/aifx/acpt/stable-ubuntu2204-cu126-py310-torch280:{{latest-image-tag:biweekly\.\d{6}\.\d{1}.*}}
 
-# IMPORTANT (2026-10-26): Python was upgraded from 3.10 to 3.11 for Pillow 13 security fixes.
-# Downstream users must update interpreter-specific paths, wheels, and compiled dependencies for Python 3.11.
 RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     rm -rf /opt/conda/envs/ptca/lib/python3.10 && \
     conda run -n ptca python -m pip install --upgrade --no-cache-dir \
@@ -12,57 +10,16 @@ RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
 
 USER root
 
-# Install unzip and upgrade OS packages to fix vulnerabilities.
-# The glibc, krb5, PAM, ALSA, nghttp2 and dotnet entries below are inherited unpatched from
-# the ACPT base image, whose tag lags the Ubuntu 22.04 security archive. Remove them from this
-# --only-upgrade list once the base image ships the fixed versions on its own.
-RUN apt-get -y update && \
-    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && \
-    apt-get install -y --only-upgrade \
-        curl \
-        dotnet-host-8.0 \
-        dotnet-hostfxr-8.0 \
-        dotnet-runtime-8.0 \
-        gzip \
-        libasound2 \
-        libasound2-data \
-        libc-bin \
-        libc-dev-bin \
-        libc6 \
-        libc6-dev \
-        libcurl3-gnutls \
-        libcurl4 \
-        libgssapi-krb5-2 \
-        libk5crypto3 \
-        libkrb5-3 \
-        libkrb5support0 \
-        libnghttp2-14 \
-        libpam-modules \
-        libpam-modules-bin \
-        libpam-runtime \
-        libpam0g \
-        libpython3.10-minimal \
-        libpython3.10-stdlib \
-        libsqlite3-0 \
-        locales \
-        openssh-client \
-        python3.10 \
-        python3.10-minimal \
-        tar \
-        wget && \
+RUN apt-get update && \
     apt-get install -y --no-install-recommends unzip && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Upgrade pip to the patched 26.2 line in both envs to fix GHSA-jp4c-xjxw-mgf9 (bootstrap
-# installer, no parent to bump). Installed from PyPI; stale conda-meta JSON removed so the
-# SBOM scanner doesn't re-flag it. Done before requirements so later installs use patched pip.
-RUN pip install --no-cache-dir --upgrade 'pip>=26.2.0,<27' && \
-    rm -f /opt/conda/envs/ptca/conda-meta/pip-*.json && \
-    /opt/conda/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2.0,<27' && \
-    rm -f /opt/conda/conda-meta/pip-*.json
-
 COPY requirements.txt .
 RUN pip install -r requirements.txt --no-cache-dir
+
+# Keep transitive dataset dependencies above current security floors.
+RUN /opt/conda/envs/ptca/bin/python -m pip install --no-cache-dir --upgrade \
+    'datasets>=5.0.1' 'fsspec>=2026.6.0'
 
 # Torch 2.13 fixes the reported PyTorch findings; no ACPT base currently publishes it.
 # Keep the parent CUDA 12.6 runtime by using cu126 wheels with matching torchvision.
@@ -80,7 +37,7 @@ RUN /opt/conda/envs/ptca/bin/python -m pip install --no-cache-dir --upgrade \
            /opt/conda/envs/ptca/lib/python3.11/site-packages/torchaudio \
            /opt/conda/envs/ptca/lib/python3.11/site-packages/torchaudio-*.dist-info
 
-# ptca-env (py3.10) transitive deps pip won't auto-upgrade; no parent floors the safe versions:
+# ptca-env (py3.11) transitive deps pip won't auto-upgrade; no parent floors the safe versions:
 # Mako>=1.3.11 (GHSA-v92g-xgxw-vvmm), GitPython>=3.1.58 (GHSA-x2qx-6953-8485, GHSA-rpm5-65cw-6hj4,
 # GHSA-2f96-g7mh-g2hx, GHSA-956x-8gvw-wg5v, GHSA-v396-v7q4-x2qj, GHSA-94p4-4cq8-9g67,
 # GHSA-fjr4-x663-mwxc, GHSA-6p8h-3wgx-97gf, GHSA-r9mr-m37c-5fr3, GHSA-p538-c434-8v24,
@@ -129,16 +86,16 @@ RUN set -eux; \
 # Reassert newly patched transitive dependencies after all package installs.
 RUN /opt/conda/envs/ptca/bin/python -m pip install --no-cache-dir --upgrade 'oauthlib>=4.0.0'
 
-# Reassert November 2026 vulnerability-report floors in the scanned Python prefix.
+# Keep the scanned Python prefix above required security floors.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'certifi>=2026.10.19' 'opentelemetry-api>=1.45.1' 'brotlicffi>=1.2.1.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/certifi-2024.7.4.dist-info && \
     rm -rf /opt/conda/lib/python3.14/site-packages/opentelemetry__api-1.43.0.dist-info
 
-# Reassert November 2026 OS-package floors for installed packages only.
+# Upgrade only installed packages still below current Ubuntu security floors.
 RUN set -eux; \
     apt-get update; \
-    security_packages="dotnet-hostfxr-8.0 libbrotli1"; \
+    security_packages="apt libapt-pkg6.0 binutils binutils-common binutils-x86-64-linux-gnu libbinutils libctf0 libctf-nobfd0 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0 libasound2 libasound2-data libc6 libc6-dev libc-bin libc-dev-bin locales libdw1 libelf1 libexpat1 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 libpcre2-8-0 libperl5.34 perl perl-base perl-modules-5.34 libssh-4 rsync"; \
     installed_packages=""; \
     for package in $security_packages; do \
         if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then \
