@@ -5,14 +5,15 @@ ARG GO_VERSION=1.27.4
 # and golang.org/x/net v0.62.0 in both the source build and the upstream download; that
 # download is built with Go 1.27.4.
 ARG TRIVY_VERSION=0.77.0
-ARG ORAS_VERSION=1.3.5
+# ORAS v1.4.0 (oras-go v3); its upstream download is built with Go 1.26.11, which fixes the
+# Go 1.26.9 standard-library vulnerabilities in the v1.3.x downloads.
+ARG ORAS_VERSION=1.4.0
 
 # Mode toggles: "build" (compile from source with patched Go + deps) or
 # "install" (download the upstream release binary). Both default to "build" so the
 # shipped binaries link the pinned GO_VERSION regardless of how upstream releases
-# were built (the ORAS v1.3.5 download is built with Go 1.26.9). Flip an individual
-# ARG to "install" at build time (e.g. `--build-arg TRIVY_MODE=install`) when the
-# upstream release is clean.
+# were built. Flip an individual ARG to "install" at build time (e.g.
+# `--build-arg TRIVY_MODE=install`) when the upstream release is clean.
 ARG TRIVY_MODE=build
 ARG ORAS_MODE=build
 
