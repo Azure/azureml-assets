@@ -19,6 +19,7 @@ from azureml.model.mgmt.processors.factory import (
     TextToImageMLflowConvertorFactory,
 )
 from azureml.model.mgmt.processors.preprocess import run_preprocess
+from azureml.model.mgmt.processors.pyfunc import convertors as pyfunc_convertors
 from azureml.model.mgmt.processors.pyfunc.text_to_image.config import SupportedTextToImageModelFamily
 from azureml.model.mgmt.processors.transformers.convertors import HFMLFLowConvertor, NLPMLflowConvertor
 from azureml.model.mgmt.processors.pyfunc.convertors import MMLabDetectionMLflowConvertor
@@ -26,6 +27,34 @@ from mock import MagicMock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_pyfunc_save_includes_code_with_legacy_and_current_mlflow(tmp_path, monkeypatch, legacy):
+    """Include model code with both MLflow save_model APIs."""
+    saved_code_paths = []
+
+    def save_legacy(*, code_path, **kwargs):
+        saved_code_paths.extend(code_path)
+
+    def save_current(*, code_paths, **kwargs):
+        saved_code_paths.extend(code_paths)
+
+    monkeypatch.setattr(pyfunc_convertors.mlflow.pyfunc, "save_model", save_legacy if legacy else save_current)
+    monkeypatch.setattr(pyfunc_convertors, "fetch_mlflow_acft_metadata", lambda **kwargs: {})
+    converter = pyfunc_convertors.CLIPMLFlowConvertor(
+        model_dir=tmp_path,
+        output_dir=tmp_path / "output",
+        temp_dir=tmp_path,
+        translate_params={"task": "zero-shot-image-classification"},
+    )
+    converter._save(
+        mlflow_model_wrapper=object(),
+        artifacts_dict={},
+        code_path=["helper.py"],
+        metadata={},
+    )
+    assert saved_code_paths == ["helper.py"]
 
 
 @pytest.fixture
