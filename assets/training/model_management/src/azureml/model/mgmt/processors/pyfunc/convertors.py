@@ -115,13 +115,13 @@ class PyFuncMLFLowConvertor(MLFLowConvertorInterface, ABC):
         :type metadata: Optional[Dict]. Defaults to {}.
         """
         signatures = self._signatures or self.get_model_signature()
+        code_path_arg = "code_paths" if "code_paths" in signature(mlflow.pyfunc.save_model).parameters else "code_path"
         # set metadata info
         metadata.update(fetch_mlflow_acft_metadata(
             base_model_name=self._model_id,
             is_finetuned_model=False,
             base_model_task=self._task
         ))
-        code_path_arg = "code_paths" if "code_paths" in signature(mlflow.pyfunc.save_model).parameters else "code_path"
         mlflow.pyfunc.save_model(
             path=self._output_dir,
             python_model=mlflow_model_wrapper,
