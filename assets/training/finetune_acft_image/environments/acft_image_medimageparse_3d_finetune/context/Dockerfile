@@ -57,7 +57,7 @@ COPY requirements.txt .
 RUN conda run -p $AZUREML_CONDA_ENVIRONMENT_PATH pip install --no-cache-dir -r requirements.txt
 
 # cryptography is pinned as a transitive dep of azureml-mlflow/AzureML SDK;
-# azureml-mlflow metadata caps it below the patched release, fixes GHSA-g6cj-pr64-35w5.
+# azureml-mlflow metadata caps it below the patched release.
 RUN conda run -p $AZUREML_CONDA_ENVIRONMENT_PATH pip install --no-cache-dir --no-deps --upgrade \
         "cryptography==50.0.0"
 

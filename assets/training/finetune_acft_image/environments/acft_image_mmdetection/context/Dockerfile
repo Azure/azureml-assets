@@ -15,7 +15,7 @@ COPY requirements.txt .
 # Keep a temporary compatibility pin for mim installation, then restore setuptools.
 # Note: mmdet should be installed via mim to access the model zoo config folder.
 # Temporary workaround for https://github.com/open-mmlab/mmdetection/issues/11668 (when mmdet updated, remove lines below)
-# setuptools: pinned inherited dep from the ACPT base image; fixes GHSA-h35f-9h28-mq5c.
+# setuptools: pinned inherited dep from the ACPT base image.
 RUN pip install -r requirements.txt --no-cache-dir \
  && /opt/conda/bin/python -m pip install --no-cache-dir 'setuptools<82' \
  && conda run -n ptca python -m pip install --no-cache-dir 'setuptools<82' \
@@ -26,12 +26,12 @@ RUN pip install -r requirements.txt --no-cache-dir \
  && sed -i 's/2.2.0/2.3.0/' /opt/conda/envs/ptca/lib/python3.11/site-packages/mmdet/__init__.py
 
 # onnx-weekly: pinned transitive dep of azureml-acft-accelerator; it caps
-# onnx<=1.17.0, fixes GHSA-3r9x-f23j-gc73 and GHSA-hqmj-h5c6-369m.
+# onnx<=1.17.0.
 RUN pip uninstall -y onnx && pip install --no-cache-dir 'onnx-weekly>=1.22.0.dev20260504'
 
-# pyarrow: pinned transitive dep of datasets; image install downgrades the base, fixes CVE-2026-25087.
+# pyarrow: pinned transitive dep of datasets; image install downgrades the base.
 # aiohttp and anyio: pinned inherited deps from the ACPT base image; fix current GHSA findings.
-# cryptography: pinned inherited base dep and transitive dep of azureml-core in ptca; fixes GHSA-g6cj-pr64-35w5.
+# cryptography: pinned inherited base dep and transitive dep of azureml-core in ptca.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'aiohttp>=3.14.4' \
     'anyio>=4.14.2' \
@@ -42,7 +42,7 @@ RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
 RUN conda run -n ptca python -m pip install --no-cache-dir --upgrade \
     'pyarrow>=23.0.1'
 
-# Torch 2.13 fixes GHSA-rrmf-rvhw-rf47; no ACPT base currently publishes it.
+# No ACPT base currently publishes the required Torch 2.13 release.
 # Keep the parent CUDA 12.6 runtime by using cu126 wheels with matching torchvision.
 # Remove unused torchaudio before the override to avoid an incompatible ABI.
 RUN conda run -n ptca python -m pip uninstall -y torchaudio \

@@ -11,29 +11,10 @@ USER root
 ENV PIP_PROGRESS_BAR=off
 
 COPY requirements.txt .
-# GHSA-jx93-g359-86wm, GHSA-hvwj-8w5g-28rg: sglang vulnerabilities; patched in >=0.5.10
-# specforge 0.1.0 pins sglang==0.5.5; override needed after specforge install.
-# Upgrade wandb and remove its bundled wandb-core Go binary; the binary carries
-# vulnerable Go modules (stdlib/grpc/x/text) and wandb falls back to its Python backend.
-# torch is a transitive dep of SpecForge/sglang; this image's pip layers override the
-# base torch 2.8.0+cu126 and must stay above GHSA-rrmf-rvhw-rf47's patched floor.
-# GHSA-7rgv-gqhr-fxg3: xgrammar stack exhaustion DoS; patched in 0.1.32
-# GHSA-69w3-r845-3855 (CVE-2026-1839): arbitrary code execution in Trainer class;
-# GHSA-xrqw-3rrv-vx5w requires transformers>=5.10.0.
-# GHSA-86qp-5c8j-p5mr: starlette vulnerability; patched in >=1.0.1 (ptca env).
-# azureml-metrics[all] is a transitive dependency of azureml-evaluate-mlflow;
-# pinned to the matching latest release to avoid obsolete releases with stale dependencies.
-# aiohttp is a transitive dependency from the base Python 3.14 env and AzureML/MLflow stack;
-# pinned to fix GHSA-mq44-7p77-q5h7, GHSA-cq5v-8q36-5273, and GHSA-mfx4-hv73-q22v.
-# cryptography is a transitive dependency in the ptca env from the AzureML/MLflow stack;
-# pinned to fix GHSA-g6cj-pr64-35w5.
-# sqlparse is a transitive dependency of MLflow in the ptca env; pinned to fix
-# GHSA-f2ff-p2ww-7p4p, GHSA-prg7-hcfm-mfcr, GHSA-3496-9g83-7v6x, and GHSA-pwgv-4x5q-6m9f.
-# Override vulnerable transitive dependencies in the base (Python 3.14) and ptca
-# (Python 3.11) environments because parent ranges permit older versions.
-# Remove only obsolete pip/setuptools records and stale dependency SBOM metadata after upgrading.
-# virtualenv's PEP 770 SBOM advertises bundled seed wheels, including pip 26.0.1,
-# even though this image's functional Python 3.11/3.14 pip installations are upgraded.
+# Keep security overrides after parent installs, which can resolve older dependencies.
+# SpecForge pins sglang==0.5.5; the patched override requires compatibility validation.
+# Patch base and ptca separately; one environment's upgrades do not update the other.
+# Keep installation order until the SpecForge training path is validated.
 RUN pip install -r requirements.txt --no-cache-dir \
  && pip install --no-cache-dir --force-reinstall "sglang>=0.5.10" \
  && pip install --no-cache-dir azureml-acft-common-components=={{latest-pypi-version}} \

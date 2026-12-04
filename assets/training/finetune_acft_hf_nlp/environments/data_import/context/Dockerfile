@@ -28,17 +28,17 @@ COPY requirements.txt .
 # wheel==0.46.3, urllib3==2.6.3, h2==4.3.0 are already
 # at fixed versions in the openmpi base image. The override below only targets
 # packages NOT fixed in base or pulled in vulnerable by requirements.txt.
-# aiohttp (GHSA-hg6j-4rv6-33pg, GHSA-jg22-mg44-37j8): transitive dep of azure-core/datasets; bumped floor
+# aiohttp: transitive dep of azure-core/datasets; bumped floor
 #   to >=3.14.0 to resolve USN-reported CVEs (previous floor >=3.13.4 was insufficient).
-# requests (GHSA-gc5v-m9x4-r6x2): transitive dep of many packages; parents use loose floors.
-# setuptools (GHSA-5rjg-fvgr-3xxf, GHSA-h35f-9h28-mq5c): transitive dep of azureml_acft_common_components/
+# requests: transitive dep of many packages; parents use loose floors.
+# setuptools: transitive dep of azureml_acft_common_components/
 #   azureml-acft-contrib-hf-nlp; requirements install can downgrade the Python 3.11 env.
-# msgpack (GHSA-6v7p-g79w-8964): transitive dep of azureml_acft_common_components/azureml-acft-contrib-hf-nlp.
+# msgpack: transitive dep of azureml_acft_common_components/azureml-acft-contrib-hf-nlp.
 # scikit-learn: explicit pin removed — azureml-acft-contrib-hf-nlp 0.0.89 already
 #   pins `scikit-learn<1.6.0,>=1.5.1`, so the parent enforces the secure floor (>=1.5.1
-#   ships the CVE-2024-5206 fix the historical pin protected against). Pip resolves to 1.5.2.
-# pyarrow (GHSA-rgxp-2hwp-jwgg): transitive dep; bump to >=23.0.1 to fix the CVE.
-# cryptography: pinned transitive dep of azureml-acft-contrib-hf-nlp; fixes GHSA-g6cj-pr64-35w5.
+#   includes the fix the historical pin protected against). Pip resolves to 1.5.2.
+# pyarrow: transitive dep; bump to >=23.0.1.
+# cryptography: pinned transitive dep of azureml-acft-contrib-hf-nlp.
 # Remove pip's informational vendored-version manifest after installation; VCM
 # reports its stale setuptools/msgpack entries even though the installed packages
 # are patched by the constraints above.

@@ -15,9 +15,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt --no-cache-dir
 
 # setuptools, msgpack, aiohttp, cryptography, pip, and anyio: pinned transitive
-# dependencies and tooling from the ACPT base conda envs; fixes
-# GHSA-5rjg-fvgr-3xxf, GHSA-h35f-9h28-mq5c, GHSA-6v7p-g79w-8964,
-# GHSA-mq44-7p77-q5h7, GHSA-cq5v-8q36-5273, GHSA-mfx4-hv73-q22v, and GHSA-g6cj-pr64-35w5.
+# dependencies and tooling from the ACPT base conda envs.
 # Both interpreter prefixes must be patched or the untouched env keeps the vulnerable copy.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'setuptools>=84.1.0' \
@@ -39,12 +37,12 @@ RUN pip install --no-cache-dir --no-deps 'transformers==5.10.0'
 RUN pip install scipy==1.10.1
 RUN pip install gunicorn==23.0.0
 
-# onnx: pinned transitive dep of azureml-acft-accelerator; keeps the base onnx from being downgraded and fixes GHSA-hwpq-hmq9-wj77.
+# onnx: pinned transitive dep of azureml-acft-accelerator; keeps the base onnx from being downgraded.
 RUN pip install --no-cache-dir --upgrade 'onnx==1.22.0'
 
-# cryptography: pinned transitive dep of azureml-core/pyOpenSSL; fixes GHSA-g6cj-pr64-35w5.
-# GitPython: pinned transitive dep of azureml-core; fixes GHSA-94p4-4cq8-9g67, GHSA-fjr4-x663-mwxc, GHSA-6p8h-3wgx-97gf, GHSA-r9mr-m37c-5fr3, GHSA-p538-c434-8v24, GHSA-539m-9xh6-q6rr, and GHSA-3f7w-8rr8-f37f.
-# aiohttp: pinned transitive dep inherited from the ACPT base image; fixes GHSA-mq44-7p77-q5h7, GHSA-cq5v-8q36-5273, and GHSA-mfx4-hv73-q22v.
+# cryptography: pinned transitive dep of azureml-core/pyOpenSSL.
+# GitPython: pinned transitive dep of azureml-core.
+# aiohttp: pinned transitive dep inherited from the ACPT base image.
 RUN pip install --no-cache-dir --upgrade \
     'cryptography>=50.0.0,<51' \
     'GitPython>=3.1.57,<4' \
@@ -57,12 +55,11 @@ RUN pip install numpy==1.23.5
 # https://github.com/open-mmlab/mmdetection/issues/10962
 RUN pip install yapf==0.40.1
 
-# diffusers 0.24.0 -> 0.38.0 to fix GHSA-98h9-4798-4q5v (CVE-2026-44513).
 # --no-deps keeps the pinned HF stack intact (diffusers is a direct requirements.txt pin).
 RUN pip install --no-cache-dir --no-deps 'diffusers==0.38.0'
 
-# pyarrow>=23.0.1 in ptca env (py3.11): fix GHSA-rgxp-2hwp-jwgg (API-compatible with 20.x).
-# pinned transitive dep of datasets; fixes GHSA-rgxp-2hwp-jwgg.
+# pyarrow>=23.0.1 in ptca env (py3.11) is API-compatible with 20.x.
+# Pinned transitive dep of datasets.
 RUN pip install --no-cache-dir 'pyarrow>=23.0.1'
 
 # Torch 2.13 fixes the reported PyTorch findings; no ACPT base currently publishes it.

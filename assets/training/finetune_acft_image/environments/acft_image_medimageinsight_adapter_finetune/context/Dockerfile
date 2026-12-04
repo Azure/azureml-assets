@@ -58,25 +58,25 @@ RUN /opt/conda/bin/pip uninstall -y py-rattler conda-rattler-solver && \
     rm -f /opt/conda/conda-meta/py-rattler-*.json \
           /opt/conda/conda-meta/conda-rattler-solver-*.json
 
-# Upgrade aiohttp to patched version in both envs (GHSA-jg22-mg44-37j8, GHSA-hg6j-4rv6-33pg)
+# Upgrade aiohttp to patched version in both envs.
 RUN conda run -n base python -m pip install --no-cache-dir --upgrade 'aiohttp>=3.14.4' && \
     conda run -n ptca python -m pip install --no-cache-dir --upgrade 'aiohttp>=3.14.4'
 
-# pyarrow: pinned transitive dep in ptca; brought in by AzureML dependencies, fixes GHSA-rgxp-2hwp-jwgg.
-# cryptography: pinned transitive dep of ACPT base image; brought in by base image, fixes GHSA-g6cj-pr64-35w5.
+# pyarrow: pinned transitive dep in ptca; brought in by AzureML dependencies.
+# cryptography: pinned transitive dep of ACPT base image; brought in by base image.
 RUN conda run -n ptca python -m pip install --no-cache-dir --upgrade 'pyarrow>=23.0.1' 'cryptography==50.0.0' && \
     rm -rf /opt/conda/envs/ptca/lib/python3.11/site-packages/cryptography-48.0.1.dist-info
 
-# setuptools: direct dependency in requirements.txt and inherited from ACPT base image; fixes CVE-2026-59890.
+# setuptools: direct dependency in requirements.txt and inherited from ACPT base image.
 RUN conda run -n base python -m pip install --no-cache-dir --upgrade 'setuptools==84.1.0' && \
     conda run -n ptca python -m pip install --no-cache-dir --upgrade 'setuptools==84.1.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/setuptools-8[12]*.dist-info \
            /opt/conda/envs/ptca/lib/python3.11/site-packages/setuptools-8[12]*.dist-info
 
-# PyJWT: pinned transitive dep in base; brought in by base image, fixes GHSA-jq35-7prp-9v3f and GHSA-993g-76c3-p5m4.
-# cryptography: pinned transitive dep of ACPT base image; brought in by base image, fixes GHSA-g6cj-pr64-35w5.
-# pydantic-settings: pinned transitive dep of azureml-defaults -> azureml-inference-server-http, fixes GHSA-4xgf-cpjx-pc3j.
-# msgpack: pinned transitive dep of azureml-mlflow -> mlflow-skinny, fixes GHSA-6v7p-g79w-8964.
+# PyJWT: pinned transitive dep in base; brought in by base image.
+# cryptography: pinned transitive dep of ACPT base image; brought in by base image.
+# pydantic-settings: pinned transitive dep of azureml-defaults -> azureml-inference-server-http.
+# msgpack: pinned transitive dep of azureml-mlflow -> mlflow-skinny.
 RUN conda run -n base python -m pip install --no-cache-dir --upgrade 'PyJWT>=2.13.0' 'cryptography==50.0.0' 'pydantic-settings>=2.14.2' 'msgpack>=1.2.3' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/cryptography-48.0.1.dist-info \
            /opt/conda/lib/python3.14/site-packages/pydantic_settings-2.12*.dist-info \
@@ -84,8 +84,8 @@ RUN conda run -n base python -m pip install --no-cache-dir --upgrade 'PyJWT>=2.1
            /opt/conda/lib/python3.14/site-packages/msgpack-1.1*.dist-info \
            /opt/conda/lib/python3.14/site-packages/setuptools-70.3.0.dist-info
 
-# pip: direct package manager upgraded in both envs; fixes GHSA-qwm4-qh6w-59xr.
-# anyio: pinned transitive dep of anaconda-cli-base/httpx tooling in base env; brought in by base image, fixes GHSA-5p39-cfhj-2xmp and GHSA-82r6-8w77-94w6.
+# pip: direct package manager upgraded in both envs.
+# anyio: pinned transitive dep of anaconda-cli-base/httpx tooling in base env; brought in by base image.
 RUN conda install -y -n base -c conda-forge 'pip=26.2.0' 'anyio=4.14.2' && \
     conda run -n ptca python -m pip install --no-cache-dir --upgrade 'pip==26.2.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/pip-26.1*.dist-info \

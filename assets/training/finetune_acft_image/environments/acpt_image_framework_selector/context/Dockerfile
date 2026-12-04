@@ -18,29 +18,21 @@ ENV AZURE_ML_CLI_PRIVATE_FEATURES_ENABLED=True
 # Vulnerability overrides in base conda env. The base SBOM is patched for
 # several of these packages, but requirements.txt can re-resolve
 # loose AzureML/MLflow transitive dependencies back to vulnerable versions.
-# - setuptools: base ships 82.0.0; need >=83.0.0 for GHSA-58pv-8j8x-9vj2
-#   and GHSA-h35f-9h28-mq5c.
+# - setuptools: base ships 82.0.0; override to the required floor.
 # - python-dotenv>=1.2.2: transitive dep of pydantic-settings and
-#   anaconda-auth; fixes GHSA-mf9w-mj56-hr94.
-# - urllib3>=2.7.0: transitive dep of requests; fixes GHSA-qccp-gfcp-xxvc and
-#   GHSA-mf9v-mfxr-j63j.
-# - aiohttp>=3.14.4: fixes GHSA-jg22-mg44-37j8, GHSA-hg6j-4rv6-33pg,
-#   GHSA-mq44-7p77-q5h7, GHSA-cq5v-8q36-5273, and GHSA-mfx4-hv73-q22v.
-# - click>=8.3.3: transitive dep of typer/mlflow-skinny; fixes
-#   GHSA-47fr-3ffg-hgmw.
-# - idna>=3.15: transitive dep of httpx and requests; fixes
-#   GHSA-65pc-fj4g-8rjx.
-# - PyJWT>=2.13.0: transitive dep from the base image; fixes
-#   GHSA-993g-76c3-p5m4 and GHSA-jq35-7prp-9v3f.
+#   anaconda-auth.
+# - urllib3>=2.7.0: transitive dep of requests.
+# - click>=8.3.3: transitive dep of typer/mlflow-skinny.
+# - idna>=3.15: transitive dep of httpx and requests.
+# - PyJWT>=2.13.0: transitive dep from the base image.
 # - py-rattler: pinned transitive dep of base conda/rattler tooling brought in
-#   by the base image; fixes GHSA-q53q-5r4j-5729.
+#   by the base image.
 # - cryptography>=50.0.0: pinned transitive dep brought in by the ACPT base
-#   image; fixes GHSA-537c-gmf6-5ccf and GHSA-g6cj-pr64-35w5.
+#   image.
 # - pydantic-settings: pinned transitive dep of azureml-defaults ->
-#   azureml-inference-server-http; brought in by requirements.txt, fixes
-#   GHSA-4xgf-cpjx-pc3j.
+#   azureml-inference-server-http; brought in by requirements.txt.
 # - msgpack: pinned transitive dep of azureml-mlflow -> mlflow-skinny; brought
-#   in by requirements.txt, fixes GHSA-6v7p-g79w-8964.
+#   in by requirements.txt.
 # - anyio: inherited base version is below the scanner-required safe floor.
 RUN conda run -n base python -m pip install --no-cache-dir --upgrade \
         'setuptools>=84.1.0' 'python-dotenv>=1.2.2' 'urllib3>=2.7.0' \
@@ -52,23 +44,21 @@ RUN conda run -n base python -m pip install --no-cache-dir --upgrade \
 # - urllib3: requirements can re-resolve loose dependencies back to vulnerable
 #   urllib3 versions. Parents (requests, torchdata, fsspec) use loose floors, so
 #   they cannot force urllib3>=2.7.0; direct override is required.
-# - aiohttp: ptca env ships 3.14.1; need >=3.14.3 for GHSA-jg22-mg44-37j8,
-#   GHSA-hg6j-4rv6-33pg, GHSA-mq44-7p77-q5h7, GHSA-cq5v-8q36-5273, and
-#   GHSA-mfx4-hv73-q22v. No parent pins aiohttp to a safe floor; direct
+# - aiohttp: no parent pins it to a safe floor; direct
 #   override is required.
-# - starlette: ptca env ships 0.52.1; need >=1.0.1 for GHSA-86qp-5c8j-p5mr.
+# - starlette: ptca env ships 0.52.1.
 #   No parent in the ptca env forces starlette>=1.0.1; direct override is
 #   required.
-# - click: ptca env ships 8.2.1; need >=8.3.3 for GHSA-47fr-3ffg-hgmw. No
+# - click: ptca env ships 8.2.1. No
 #   parent in the ptca env forces click>=8.3.3; direct override is required.
-# - pyarrow: ptca env ships 20.0.0; need >=23.0.1 for GHSA-rgxp-2hwp-jwgg.
+# - pyarrow: ptca env ships 20.0.0.
 #   No parent in the ptca env forces pyarrow>=23.0.1; direct override is
 #   required.
 # - cryptography>=50.0.0: pinned transitive dep brought in by the ACPT base
-#   image; fixes GHSA-537c-gmf6-5ccf and GHSA-g6cj-pr64-35w5.
+#   image.
 # - msgpack: pinned transitive dep of azureml-mlflow -> mlflow-skinny; brought
-#   in by requirements.txt, fixes GHSA-6v7p-g79w-8964.
-# - Torch 2.13 fixes GHSA-rrmf-rvhw-rf47; no ACPT base currently publishes it.
+#   in by requirements.txt.
+# - No ACPT base currently publishes the required Torch 2.13 release.
 #   Keep the parent CUDA 12.6 runtime by using cu126 wheels.
 #   Upgrade matching torchvision to preserve the CUDA ABI.
 RUN conda run -n ptca python -m pip install --no-cache-dir --upgrade \
@@ -79,7 +69,6 @@ RUN conda run -n ptca python -m pip install --no-cache-dir --upgrade \
         'torch==2.13.0' 'torchvision==0.28.0'
 
 # Update duplicate base-image Python env metadata that VCM scans.
-# pip>=26.2.0 fixes GHSA-qwm4-qh6w-59xr (base image ships 26.1.2).
 RUN set -eu; \
     for py in /opt/conda/bin/python /opt/conda/envs/*/bin/python; do \
         if [ -x "$py" ]; then \
