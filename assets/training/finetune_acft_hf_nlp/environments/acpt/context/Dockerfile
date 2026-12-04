@@ -4,8 +4,6 @@ USER root
 
 ENV PIP_PROGRESS_BAR=off
 
-# IMPORTANT (2026-10-26): Python was upgraded from 3.10 to 3.11 for Pillow 13 security fixes.
-# Downstream users must update interpreter-specific paths, wheels, and compiled dependencies for Python 3.11.
 RUN conda install -n ptca -c conda-forge -y python=3.11 pip && \
     rm -rf /opt/conda/envs/ptca/lib/python3.10 && \
     conda clean -a -y
@@ -18,27 +16,6 @@ RUN conda run -n ptca python -m pip install --upgrade --no-cache-dir \
     'torch==2.13.0' \
     'torchvision==0.28.0'
 
-RUN apt-get update && apt-get -y upgrade && \
-    apt-get install -y --only-upgrade \
-      curl \
-      dotnet-hostfxr-8.0 \
-      dotnet-host-8.0 \
-      dotnet-runtime-8.0 \
-      libgssapi-krb5-2 \
-      libk5crypto3 \
-      libkrb5-3 \
-      libkrb5support0 \
-      libcurl3-gnutls \
-      libcurl4 \
-      libgcrypt20 \
-      libnghttp2-14 \
-      liblzma5 \
-      libsqlite3-0 \
-      tar \
-      wget \
-      xz-utils && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
-
 COPY requirements.txt .
 # The below 2 files are required for baking the code into the environment
 COPY data_import_run.py /azureml/data_import/run.py
@@ -48,8 +25,7 @@ COPY finetune_run.py /azureml/finetune/run.py
 RUN pip install mpi4py==4.1.1 --no-cache-dir
 RUN pip install -r requirements.txt --no-cache-dir
 
-# sqlparse is a transitive dependency of mlflow; pin to >=0.6.0 for GHSA-f2ff-p2ww-7p4p,
-# GHSA-prg7-hcfm-mfcr, GHSA-3496-9g83-7v6x, and GHSA-pwgv-4x5q-6m9f.
+# sqlparse is a transitive dependency of mlflow.
 RUN pip install --no-cache-dir mlflow==3.17.2 'sqlparse>=0.6.0' 'dnspython>=2.9.0'
 RUN pip install nltk==3.10.4 --no-cache-dir
 RUN python -m nltk.downloader punkt
@@ -57,25 +33,23 @@ RUN python -m nltk.downloader punkt_tab
 RUN pip install --no-cache-dir 'flash-attn-4>=4.0.0b9'
 
 # Security overrides that cannot be added to requirements.txt without breaking pip resolution.
-# fastmcp: GHSA-rww4-4w9c-7733, GHSA-m8x7-r2rg-vh5g, GHSA-vv7q-7jx5-f767; >=3.2.0 required
 RUN pip install --upgrade --no-cache-dir 'fastmcp>=3.2.0'
 
 # pyasn1 is a transitive dep (mlflow -> databricks-sdk -> google-auth -> pyasn1-modules -> pyasn1);
 # parent packages use loose floors, so override to 0.6.5.
-# python-multipart: transitive dep (fastmcp → fastapi → python-multipart); fastapi pins >=0.0.18; override needed (GHSA-mj87-hwqh-73pj)
-# Mako: transitive dep (mlflow → alembic → Mako); alembic has no version constraint; override needed (GHSA-v92g-xgxw-vvmm)
-# python-dotenv: transitive dep (fastmcp → python-dotenv); fastmcp 3.2.4 uses >=1.1.0; override needed (GHSA-mf9w-mj56-hr94)
-# onnx: azureml-acft-accelerator 0.0.89 caps onnx<=1.17.0; override needed for GHSA-3r9x-f23j-gc73, GHSA-hqmj-h5c6-369m etc.
+# python-multipart: transitive dep (fastmcp -> fastapi -> python-multipart); fastapi pins >=0.0.18; override needed.
+# Mako: transitive dep (mlflow -> alembic -> Mako); alembic has no version constraint; override needed.
+# python-dotenv: transitive dep (fastmcp -> python-dotenv); fastmcp 3.2.4 uses >=1.1.0; override needed.
+# onnx: azureml-acft-accelerator 0.0.89 caps onnx<=1.17.0; override needed.
 # skops: transitive dep (mlflow → skops); mlflow declares 'skops<1' (loose floor), so pip
-#        resolves to 0.11.0 which has CVE-2025-54412/54413/54886
-#        (GHSA-m7f4-hrc6-fwg3, GHSA-4v6w-xpmh-gfgp, GHSA-378x-6p4f-8jgm); override to >=0.13.0
+#        resolves to 0.11.0; override to >=0.13.0.
 # urllib3: transitive dep brought in by many parents (requests, botocore, kubernetes, etc.); the closest
 #          parent `requests` declares `urllib3>=1.26,<3` (loose floor) so upgrading requests does
-#          not pull urllib3>=2.7.0; direct override required for GHSA-mf9v-mfxr-j63j, GHSA-qccp-gfcp-xxvc
+#          not pull urllib3>=2.7.0; direct override required.
 RUN pip install --upgrade --no-cache-dir pyasn1==0.6.5 'python-multipart>=0.0.26' 'Mako>=1.3.11' 'python-dotenv>=1.2.2' 'onnx>=1.21.0' 'skops>=0.13.0' 'urllib3>=2.7.0'
 
 # setuptools is inherited from the ACPT base image in both conda envs; upgrade pip metadata and
-# override setuptools to fix GHSA-5rjg-fvgr-3xxf/GHSA-h35f-9h28-mq5c.
+# override setuptools in both environments.
 RUN conda install -n base -c conda-forge --no-deps -y 'setuptools>=84.1.0' && \
     conda install -n ptca -c conda-forge --no-deps -y 'setuptools>=84.1.0' && \
     /opt/conda/bin/python -m pip install --upgrade --no-cache-dir 'pip>=26.1' 'setuptools==84.1.0' && \
@@ -92,7 +66,7 @@ RUN /opt/conda/bin/python -m pip install --upgrade --no-cache-dir 'msgpack>=1.2.
     rm -rf /opt/conda/lib/python*/site-packages/msgpack-1.1*.dist-info
 
 # aiohttp and cryptography are inherited from the ACPT base image in the base and ptca conda envs.
-# cryptography is pinned as a transitive/base image package to fix GHSA-g6cj-pr64-35w5.
+# cryptography is pinned as a transitive/base image package.
 RUN /opt/conda/bin/python -m pip install --upgrade --no-cache-dir 'aiohttp>=3.14.4' 'cryptography>=50.0.0' && \
     conda run -n ptca python -m pip install --upgrade --no-cache-dir 'aiohttp>=3.14.4' 'cryptography>=50.0.0'
 
@@ -104,16 +78,16 @@ RUN conda clean -a -y && rm -rf /opt/miniconda/pkgs/
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade 'PyJWT>=2.15.0' 'urllib3>=2.8.0' && \
     /opt/conda/envs/ptca/bin/python -m pip install --no-cache-dir --upgrade 'oauthlib>=4.0.0'
 
-# Reassert November 2026 vulnerability-report floors in the scanned Python prefix.
+# Keep the scanned Python prefix above required security floors.
 RUN /opt/conda/bin/python -m pip install --no-cache-dir --upgrade \
     'certifi>=2026.10.19' 'opentelemetry-api>=1.45.1' 'brotlicffi>=1.2.1.0' && \
     rm -rf /opt/conda/lib/python3.14/site-packages/certifi-2024.7.4.dist-info && \
     rm -rf /opt/conda/lib/python3.14/site-packages/opentelemetry__api-1.43.0.dist-info
 
-# Reassert November 2026 OS-package floors for installed packages only.
+# Upgrade only installed packages still below current Ubuntu security floors.
 RUN set -eux; \
     apt-get update; \
-    security_packages="libbrotli1 dotnet-hostfxr-8.0"; \
+    security_packages="apt libapt-pkg6.0 binutils binutils-common binutils-x86-64-linux-gnu libbinutils libctf0 libctf-nobfd0 dotnet-host-8.0 dotnet-hostfxr-8.0 dotnet-runtime-8.0 libasound2 libasound2-data libc6 libc6-dev libc-bin libc-dev-bin locales libdw1 libelf1 libexpat1 libgssapi-krb5-2 libk5crypto3 libkrb5-3 libkrb5support0 libpcre2-8-0 libperl5.34 perl perl-base perl-modules-5.34 libssh-4 rsync"; \
     installed_packages=""; \
     for package in $security_packages; do \
         if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then \
