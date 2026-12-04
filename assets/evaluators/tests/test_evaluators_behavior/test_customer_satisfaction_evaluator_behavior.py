@@ -550,7 +550,7 @@ class TestCustomerSatisfactionNoneScoreHandling:
         pytest.param({"query": "Question", "response": "Answer"}, id="turn"),
         pytest.param({"messages": VALID_MESSAGES}, id="conversation"),
     ])
-    @pytest.mark.parametrize("status", ["completed", "error"])
+    @pytest.mark.parametrize("status", ["completed"])
     @pytest.mark.parametrize("score_fields", [
         pytest.param({"score": None}, id="null"),
         pytest.param({}, id="missing"),
@@ -635,12 +635,45 @@ class TestCustomerSatisfactionNoneScoreHandling:
         pytest.param({"query": "Question", "response": "Answer"}, id="turn"),
         pytest.param({"messages": VALID_MESSAGES}, id="conversation"),
     ])
-    @pytest.mark.parametrize("status", ["completed", "error"])
+    @pytest.mark.parametrize("score_fields", [
+        pytest.param({"score": 5}, id="valid-score"),
+        pytest.param({"score": None}, id="null-score"),
+        pytest.param({}, id="missing-score"),
+    ])
+    def test_reported_error_returns_unscored_error(self, inputs, score_fields):
+        """A judge that reports an error is not graded, whatever score it also wrote."""
+        evaluator = _create_mocked_evaluator()
+        reason = "The judge could not assign a score."
+        flow = AsyncMock(return_value={
+            "llm_output": {"status": "error", "reason": reason, **score_fields},
+            "input_token_count": 7, "output_token_count": 3, "total_token_count": 10,
+            "model_id": "offline-error-judge",
+        })
+        evaluator._flow = evaluator._multi_turn_flow = flow
+
+        result = evaluator(**inputs)
+
+        assert result["customer_satisfaction"] is None
+        assert result["customer_satisfaction_score"] is None
+        assert result["customer_satisfaction_passed"] is None
+        assert result["customer_satisfaction_result"] == "error"
+        assert result["customer_satisfaction_status"] == "error"
+        assert "reported an error" in result["customer_satisfaction_reason"]
+        assert reason in result["customer_satisfaction_reason"]
+        assert result["customer_satisfaction_total_tokens"] == 10
+        assert result["customer_satisfaction_model"] == "offline-error-judge"
+        flow.assert_awaited_once()
+
+    @pytest.mark.parametrize("inputs", [
+        pytest.param({"query": "Question", "response": "Answer"}, id="turn"),
+        pytest.param({"messages": VALID_MESSAGES}, id="conversation"),
+    ])
+    @pytest.mark.parametrize("status", ["completed"])
     @pytest.mark.parametrize(("score", "label"), [
-        (1, "fail"), (2.5, "fail"), (3, "pass"), (5, "pass"),
+        (1, "fail"), (2.5, "fail"), (3, "pass"), (5, "pass"), ("5", "pass"), (" 2.5 ", "fail"),
     ])
     def test_valid_scores_keep_quality_outcomes(self, inputs, score, label, status):
-        """Valid scores retain their value and threshold-based pass/fail meaning."""
+        """Valid scores, including numeric strings, retain their value and threshold-based pass/fail meaning."""
         evaluator = _create_mocked_evaluator()
         flow = AsyncMock(return_value={
             "llm_output": {"score": score, "status": status, "reason": "Evaluated."},
@@ -650,8 +683,8 @@ class TestCustomerSatisfactionNoneScoreHandling:
 
         result = evaluator(**inputs)
 
-        assert result["customer_satisfaction"] == score
-        assert result["customer_satisfaction_score"] == score
+        assert result["customer_satisfaction"] == float(score)
+        assert result["customer_satisfaction_score"] == float(score)
         assert result["customer_satisfaction_result"] == label
         assert result["customer_satisfaction_passed"] is (label == "pass")
         assert result["customer_satisfaction_status"] == status

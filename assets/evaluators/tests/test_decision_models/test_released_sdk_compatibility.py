@@ -214,7 +214,7 @@ def _exercise_chat(module, name, class_name):
         assert evaluator._strategy is None
     replacement = AsyncMock()
     evaluator._flow = replacement
-    for score in ([0, 0.5, 1, 2] if name == "task_completion" else [1, 2, 3, 5]):
+    for score in ([0, 0.5, 1] if name == "task_completion" else [1, 2, 3, 5]):
         replacement.return_value = {
             "llm_output": {"score": score, "reason": "reason", "properties": {"custom": True}}, **OUTPUT_METADATA,
         }
@@ -244,9 +244,15 @@ def _exercise_chat(module, name, class_name):
         with pytest.raises(EvaluationException, match="Invalid score"):
             evaluator(**_inputs(name))
     else:
-        replacement.return_value = {"llm_output": {}}
-        with pytest.raises(EvaluationException, match="score"):
-            evaluator(**_inputs(name))
+        # A missing, out-of-range or judge-reported-error score is an unscored error row that keeps its usage.
+        for unusable in ({}, {"score": 2}, {"status": "error", "score": 1}):
+            replacement.return_value = {"llm_output": unusable, **OUTPUT_METADATA}
+            unscored = evaluator(**_inputs(name))
+            assert unscored["task_completion"] is None
+            assert unscored["task_completion_result"] == "error"
+            assert unscored["task_completion_status"] == "error"
+            assert unscored["task_completion_total_tokens"] == METADATA["total_tokens"]
+            assert unscored["task_completion_model"] == METADATA["model"]
         replacement.return_value = {"llm_output": {"score": 1}}
         replacement.reset_mock()
         multi = AsyncMock(return_value={
@@ -406,7 +412,7 @@ def test_broken_strategy_import_is_not_hidden(monkeypatch, name, class_name, err
     assert caught.value is error
 
 
-@pytest.mark.parametrize("version", ["1.17.0", "1.18.2", "1.18.8", "1.18.9"])
+@pytest.mark.parametrize("version", ["1.17.0", "1.18.2", "1.18.8", "1.18.9", "1.18.10", "1.18.11", "1.18.12"])
 @pytest.mark.parametrize("name,class_name", EVALUATORS)
 def test_actual_released_wheel_standalone_asset(tmp_path, version, name, class_name, released_sdk_target):
     """Verify standalone asset chat evaluation with an isolated released SDK installation."""
@@ -414,6 +420,7 @@ def test_actual_released_wheel_standalone_asset(tmp_path, version, name, class_n
     package = tmp_path / "evaluator"
     shutil.copytree(BUILTIN / name / "evaluator", package, ignore=shutil.ignore_patterns("__pycache__"))
     script = """
+import importlib.util
 import runpy
 import sys
 from pathlib import Path
@@ -424,9 +431,13 @@ assert Path(sdk.__file__).is_relative_to(Path(sys.argv[1])), sdk.__file__
 assert VERSION == sys.argv[6], VERSION
 tests = runpy.run_path(sys.argv[2])
 module = runpy.run_path(sys.argv[3])
-assert module['PromptyEvaluationStrategy'] is None
-assert not module['_SDK_SUPPORTS_DECISION']
-assert module['ModelEvaluatorBase'] is sdk._evaluators._common.PromptyEvaluatorBase
+# 1.18.10 and later parse chat output with the shared Prompty strategy on the newer evaluator base.
+has_strategy = importlib.util.find_spec('azure.ai.evaluation._evaluators._common._prompty_strategy') is not None
+assert (module['PromptyEvaluationStrategy'] is not None) == has_strategy
+common = sdk._evaluators._common
+assert module['ModelEvaluatorBase'] is getattr(common, 'ModelEvaluatorBase', common.PromptyEvaluatorBase)
+if not has_strategy:
+    assert not module['_SDK_SUPPORTS_DECISION']
 tests['_exercise_chat'](module, sys.argv[4], sys.argv[5])
 if sys.argv[4] == 'tool_call_accuracy' and VERSION == '1.18.9':
     tests['_exercise_chat_usage'](module, Path(sys.argv[3]).parent)
@@ -562,7 +573,7 @@ print('Released composite package chat/threshold/capability checks passed')
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("version", ["1.17.0", "1.18.2", "1.18.8", "1.18.9"])
+@pytest.mark.parametrize("version", ["1.17.0", "1.18.2", "1.18.8", "1.18.9", "1.18.10", "1.18.11", "1.18.12"])
 @pytest.mark.parametrize("configured", [False, True])
 def test_released_sdk_absence_is_an_actionable_skip(tmp_path, monkeypatch, released_sdk_target, version, configured):
     """Explain missing opt-in or isolated SDK installations without failing clean machines."""

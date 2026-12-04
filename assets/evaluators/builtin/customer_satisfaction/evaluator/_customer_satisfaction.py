@@ -3,6 +3,7 @@
 import os
 import json
 import logging
+import math
 from enum import Enum
 from typing import Any, Dict, Union, List, Optional, Tuple
 
@@ -863,6 +864,26 @@ class CustomerSatisfactionEvaluator(ModelEvaluatorBase[Union[str, float]]):
         prompty_output_dict = await self._multi_turn_flow(timeout=self._LLM_CALL_TIMEOUT, **prompty_kwargs)
         return self._parse_prompty_output(prompty_output_dict)
 
+    @staticmethod
+    def _parse_score(score: Any) -> Optional[Union[int, float]]:
+        """Return the judge's score as a finite number, or None when it is not one.
+
+        The judge sometimes writes a score as a numeric string, such as ``"5"``; it is scored as ``5``.
+        Booleans, other strings and non-finite numbers such as NaN are not scores.
+        """
+        if isinstance(score, bool):
+            return None
+        if isinstance(score, str):
+            try:
+                score = float(score)
+            except ValueError:
+                return None
+            if score.is_integer():
+                return int(score)
+        if not isinstance(score, (int, float)) or not math.isfinite(score):
+            return None
+        return score
+
     def _build_result(
         self,
         score: Optional[Union[int, float]],
@@ -942,13 +963,14 @@ class CustomerSatisfactionEvaluator(ModelEvaluatorBase[Union[str, float]]):
             elif status == "skipped":
                 score = None
                 result = "skipped"
+            elif status == "error":
+                score = None
+                result = "error"
+                message = "The judge reported an error."
+                reason = f"{message} {reason}" if reason else message
             else:
-                score = llm_output.get("score")
-                if (
-                    isinstance(score, bool)
-                    or not isinstance(score, (int, float))
-                    or not (1 <= score <= 5)
-                ):
+                score = self._parse_score(llm_output.get("score"))
+                if score is None or not (1 <= score <= 5):
                     score = None
                     result = "error"
                     status = "error"

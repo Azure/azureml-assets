@@ -86,37 +86,96 @@ class JudgeScoreHandlingTests:
         }
         return evaluator(**deepcopy(inputs))
 
+    def _assert_unscored_error(self, evaluator: Any, result: Dict[str, Any], message: str) -> None:
+        """The row is an error without a grade that keeps the judge's reason and usage."""
+        key = evaluator._result_key
+        assert result[key] is None
+        assert result[f"{key}_score"] is None
+        assert result[f"{key}_passed"] is None
+        assert result[f"{key}_result"] == "error"
+        assert result[f"{key}_status"] == "error"
+        assert message in result[f"{key}_reason"]
+        assert "No grade available." in result[f"{key}_reason"]
+        assert result[f"{key}_total_tokens"] == 10
+        assert result[f"{key}_model"] == "offline-judge"
+        assert result[f"{key}_properties"]["total_tokens"] == 10
+
     @pytest.mark.parametrize("status_fields", [
         pytest.param({"status": "completed"}, id="completed"),
-        pytest.param({"status": "error"}, id="reported-error"),
         pytest.param({}, id="default-status"),
     ])
-    def test_null_score_is_a_classified_execution_error(self, score_case, status_fields):
-        """Non-skipped null scores must not escape as float(None) TypeErrors."""
-        with pytest.raises(EvaluationException, match="null score") as exc_info:
-            self._evaluate(score_case, {"score": None, "reason": "No grade available.", **status_fields})
+    @pytest.mark.parametrize("score_fields", [
+        pytest.param({"score": None}, id="null-score"),
+        pytest.param({}, id="missing-score"),
+    ])
+    def test_missing_or_null_score_is_an_unscored_error(self, score_case, score_fields, status_fields):
+        """An absent grade is an error row, not a zero, a crash or a judge call whose usage is lost."""
+        evaluator, judge, _ = score_case
+        result = self._evaluate(score_case, {**score_fields, "reason": "No grade available.", **status_fields})
 
-        assert exc_info.value.blame == ErrorBlame.SYSTEM_ERROR
-        assert exc_info.value.category == ErrorCategory.FAILED_EXECUTION
-        score_case[1].assert_awaited_once()
+        self._assert_unscored_error(evaluator, result, "missing or null score")
+        judge.assert_awaited_once()
+
+    @pytest.mark.parametrize("score", ["pass", True, float("nan")], ids=["non-numeric", "boolean", "nan"])
+    def test_unusable_score_is_an_unscored_error(self, score_case, score):
+        """A score that is not a finite number is an error row rather than a grade or a crash."""
+        evaluator, judge, _ = score_case
+        result = self._evaluate(score_case, {"score": score, "status": "completed", "reason": "No grade available."})
+
+        self._assert_unscored_error(evaluator, result, "invalid score")
+        judge.assert_awaited_once()
+
+    @pytest.mark.parametrize("score_fields", [
+        pytest.param({"score": "valid"}, id="valid-score"),
+        pytest.param({"score": None}, id="null-score"),
+        pytest.param({}, id="missing-score"),
+    ])
+    def test_reported_error_is_an_unscored_error(self, score_case, score_fields):
+        """A judge that reports an error is not graded, whatever score it also wrote."""
+        evaluator, judge, _ = score_case
+        if score_fields.get("score") == "valid":
+            binary = EVALUATOR_CONFIGS[evaluator._result_key].category == EvaluatorCategory.BINARY
+            score_fields = {"score": 1 if binary else 5}
+        result = self._evaluate(score_case, {**score_fields, "status": "error", "reason": "No grade available."})
+
+        self._assert_unscored_error(evaluator, result, "reported an error")
+        judge.assert_awaited_once()
+
+    def test_unscored_error_reaches_sdk_results_with_usage(self, score_case, tmp_path):
+        """The error row survives the SDK batch run and result conversion with its usage and model."""
+        from azure.ai.evaluation import evaluate
+
+        evaluator, judge, inputs = score_case
+        judge.return_value = {
+            "llm_output": {"reason": "No grade available."},
+            "input_token_count": 7,
+            "output_token_count": 3,
+            "total_token_count": 10,
+            "model_id": "offline-judge",
+        }
+        data = tmp_path / "rows.jsonl"
+        data.write_text(json.dumps(inputs) + "\n", encoding="utf-8")
+
+        result = evaluate(
+            data=str(data), evaluators={evaluator._result_key: evaluator}, _convert_to_aoai_evaluation_result=True,
+        )
+
+        row, = result["_evaluation_results_list"]
+        item = next(entry for entry in row["results"] if entry["metric"] == evaluator._result_key)
+        assert item["status"] == "error"
+        assert item["score"] is None
+        assert item["passed"] is not True
+        assert "missing or null score" in item["reason"]
+        assert item["properties"]["total_tokens"] == 10
+        assert item["sample"]["model"] == "offline-judge"
+        judge.assert_awaited_once()
 
     @pytest.mark.parametrize("status_fields", [
         pytest.param({"status": "completed"}, id="completed"),
-        pytest.param({"status": "error"}, id="reported-error"),
         pytest.param({}, id="default-status"),
     ])
-    def test_missing_score_is_a_classified_execution_error(self, score_case, status_fields):
-        """An absent grade must not become a zero or NaN completed outcome."""
-        with pytest.raises(EvaluationException, match="missing or null score") as exc_info:
-            self._evaluate(score_case, {"reason": "No grade available.", **status_fields})
-
-        assert exc_info.value.blame == ErrorBlame.SYSTEM_ERROR
-        assert exc_info.value.category == ErrorCategory.FAILED_EXECUTION
-        score_case[1].assert_awaited_once()
-
-    @pytest.mark.parametrize("status", ["completed", "error"])
     @pytest.mark.parametrize("outcome", ["fail", "pass", "fractional", "numeric-string"])
-    def test_valid_scores_keep_quality_and_metadata(self, score_case, outcome, status):
+    def test_valid_scores_keep_quality_and_metadata(self, score_case, outcome, status_fields):
         """Explicit outcomes ensure the fail and fractional controls really fail."""
         evaluator, judge, _ = score_case
         binary = EVALUATOR_CONFIGS[evaluator._result_key].category == EvaluatorCategory.BINARY
@@ -129,7 +188,7 @@ class JudgeScoreHandlingTests:
         score = scores[outcome]
         result = self._evaluate(score_case, {
             "score": score,
-            "status": status,
+            **status_fields,
             "reason": "Evaluated.",
             "properties": {"judgeConfidence": "high"},
         })

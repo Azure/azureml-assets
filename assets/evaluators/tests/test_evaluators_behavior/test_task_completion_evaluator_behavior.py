@@ -70,6 +70,15 @@ class TestTaskCompletionJudgeScores(JudgeScoreHandlingTests):
 
         strategy.parse.assert_called_once_with(output)
 
+    @pytest.mark.parametrize("score", [2, -1], ids=["above-range", "below-range"])
+    def test_out_of_range_score_is_an_unscored_error(self, score_case, score):
+        """A binary judge score outside 0 to 1 is an error row on every SDK path."""
+        evaluator, judge, _ = score_case
+        result = self._evaluate(score_case, {"score": score, "status": "completed", "reason": "No grade available."})
+
+        self._assert_unscored_error(evaluator, result, "invalid score")
+        judge.assert_awaited_once()
+
 
 @pytest.mark.unittest
 class TestTaskCompletionEvaluatorBehavior(
@@ -232,6 +241,8 @@ class TestTaskCompletionModelTypes(ModelTypesTests):
             assert call.kwargs["result_key"] == "task_completion"
             assert call.kwargs["threshold"] == 1
             assert call.kwargs["binary_cutoff"] == 1.0
+            assert call.kwargs["score_range"] == (0, 1)
+            assert call.kwargs["missing_score"] is None
             assert call.kwargs["top_level_usage"] is True
             assert call.kwargs["timeout"] == evaluator._LLM_CALL_TIMEOUT
         assert factory.call_args_list[1].kwargs["flow_resolver"]() is evaluator._multi_turn_flow

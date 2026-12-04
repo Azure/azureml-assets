@@ -2,6 +2,7 @@
 # Licensed under the MIT License.
 import os
 import json
+import math
 import logging
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union, Tuple
@@ -978,6 +979,44 @@ class TaskAdherenceEvaluator(ModelEvaluatorBase[Union[str, float]]):
         prompty_output_dict = await self._multi_turn_flow(timeout=self._LLM_CALL_TIMEOUT, **prompty_kwargs)
         return self._parse_prompty_output(prompty_output_dict)
 
+    @staticmethod
+    def _unusable_judge_output(llm_output: Dict) -> Optional[str]:
+        """Return why the judge's output cannot be graded, or None when it holds a usable score.
+
+        A judge that reports an error, or whose score is missing, null, a boolean or not a
+        finite number, is not graded: {"status": "error", "score": 5} -> "The judge reported an error."
+        """
+        if llm_output.get("status") == "error":
+            return "The judge reported an error."
+        score = llm_output.get("score")
+        if score is None:
+            return "Evaluator returned a missing or null score."
+        try:
+            usable = not isinstance(score, bool) and math.isfinite(float(score))
+        except (TypeError, ValueError):
+            usable = False
+        return None if usable else f"Evaluator returned an invalid score: {score!r}."
+
+    def _unscored_error_result(self, message: str, llm_output: Dict, prompty_output: Dict) -> Dict:
+        """Return an error row without a grade that keeps the judge's reason and usage."""
+        reason = llm_output.get("reason")
+        properties = llm_output.get("properties")
+        judge_properties = properties if isinstance(properties, dict) else {}
+        token_metadata = self._get_token_metadata(prompty_output)
+        result = {
+            self._result_key: None,
+            f"{self._result_key}_score": None,
+            f"{self._result_key}_passed": None,
+            f"{self._result_key}_result": "error",
+            f"{self._result_key}_reason": f"{message} {reason}" if reason else message,
+            f"{self._result_key}_status": "error",
+            f"{self._result_key}_threshold": self._threshold,
+            f"{self._result_key}_properties": {**judge_properties, **token_metadata},
+        }
+        # Add top-level token metadata fields for backward compatibility.
+        result.update({f"{self._result_key}_{key}": value for key, value in token_metadata.items()})
+        return result
+
     def _parse_prompty_output(self, prompty_output_dict: Dict[str, Any]) -> Dict[str, Union[float, str, bool]]:
         """Parse prompty output into the task adherence result shape."""
         llm_output = prompty_output_dict.get("llm_output", prompty_output_dict)
@@ -997,15 +1036,10 @@ class TaskAdherenceEvaluator(ModelEvaluatorBase[Union[str, float]]):
             return self._return_not_applicable_result(reason, self._threshold, prompty_output_dict)
 
         reasoning = llm_output.get("reason", "")
-        score = llm_output.get("score")
-        if score is None:
-            raise EvaluationException(
-                message="Evaluator returned a missing or null score.",
-                blame=ErrorBlame.SYSTEM_ERROR,
-                category=ErrorCategory.FAILED_EXECUTION,
-                target=ErrorTarget.TASK_ADHERENCE_EVALUATOR,
-            )
-        score = float(score)
+        unusable = self._unusable_judge_output(llm_output)
+        if unusable is not None:
+            return self._unscored_error_result(unusable, llm_output, prompty_output_dict)
+        score = float(llm_output["score"])
         score_result = "pass" if score >= 1.0 else "fail"
         llm_properties = llm_output.get("properties", {}) or {}
         token_metadata = self._get_token_metadata(prompty_output_dict)
