@@ -40,6 +40,9 @@ jobs:
       - name: Test workflow policy
         run: python -m pytest test/test_workflow_execution_context.py test/test_workflow_policy.py -q
 
+      - name: Test image download destination policy
+        run: python -m pytest test/test_image_download_security.py -q
+
       - name: Check for copyright notice
         run: python $scripts_validation_dir/copyright_validation.py -i . -e $test_resources_dir
       
