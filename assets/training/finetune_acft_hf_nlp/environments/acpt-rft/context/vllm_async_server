@@ -2,9 +2,11 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
 from pprint import pprint
 import threading
+import time
 from typing import Any, Callable, Optional
 
 import cloudpickle as pickle
@@ -42,7 +44,13 @@ from verl.workers.rollout.vllm_rollout.utils import (
     VLLM_LORA_PATH,
     get_vllm_max_lora_rank,
 )
-from .zmq_auth import sign_message, validate_key, validate_ray_tls_for_addresses, verify_message
+from .zmq_auth import (
+    sign_message,
+    validate_frame_size,
+    validate_key,
+    validate_ray_transport_for_addresses,
+    verify_message,
+)
 
 logger = logging.getLogger(__file__)
 logger.setLevel(logging.INFO)
@@ -59,22 +67,29 @@ class ExternalZeroMQDistributedExecutor(Executor):
 
         addresses = os.environ["VERL_VLLM_ZMQ_ADDRESSES"].split(",")
         addresses = addresses[dp_rank_local * tp_size : (dp_rank_local + 1) * tp_size]
-        validate_ray_tls_for_addresses(addresses)
+        validate_ray_transport_for_addresses(addresses)
         keys = json.loads(os.environ["VERL_VLLM_ZMQ_KEYS"])
         keys = [bytes.fromhex(key) for key in keys[dp_rank_local * tp_size : (dp_rank_local + 1) * tp_size]]
-        if len(keys) != len(addresses):
-            raise RuntimeError("Mismatch between vLLM rollout ZeroMQ addresses and authentication keys")
+        frame_sizes = json.loads(os.environ["VERL_VLLM_ZMQ_FRAME_SIZES"])
+        frame_sizes = frame_sizes[dp_rank_local * tp_size : (dp_rank_local + 1) * tp_size]
+        if len(keys) != len(addresses) or len(frame_sizes) != len(addresses):
+            raise RuntimeError("Mismatch between vLLM rollout ZeroMQ addresses and authentication credentials")
         for key in keys:
             validate_key(key)
+        for frame_size in frame_sizes:
+            validate_frame_size(frame_size)
 
         self.context = zmq.Context()
         self.sockets = []
         self.keys = keys
+        self.frame_sizes = frame_sizes
         self.sequences = [0] * len(keys)
         self.rpc_lock = threading.Lock()
         self._closed = False
+        self._rpc_failure = None
         os.environ.pop("VERL_VLLM_ZMQ_ADDRESSES", None)
         os.environ.pop("VERL_VLLM_ZMQ_KEYS", None)
+        os.environ.pop("VERL_VLLM_ZMQ_FRAME_SIZES", None)
         for address in addresses:
             socket = self.context.socket(zmq.REQ)
             if address.startswith("tcp://["):
@@ -103,13 +118,35 @@ class ExternalZeroMQDistributedExecutor(Executor):
         **kwargs_extra: Any,
     ) -> list[Any]:
         from concurrent.futures import Future
-        with self.rpc_lock:
+
+        def failed_futures(error):
+            futures = []
+            for _ in self.sockets:
+                future = Future()
+                future.set_exception(error)
+                futures.append(future)
+            return futures
+
+        deadline = None if timeout is None else time.monotonic() + max(0, timeout)
+        if deadline is None:
+            self.rpc_lock.acquire()
+        elif not self.rpc_lock.acquire(timeout=max(0, deadline - time.monotonic())):
+            error = TimeoutError("Timed out waiting for the vLLM rollout RPC lock")
+            if non_block:
+                return failed_futures(error)
+            raise error
+        try:
             if self._closed:
-                raise RuntimeError(
+                error = RuntimeError(
                     "Authenticated vLLM rollout executor is closed after "
-                    "an invalid response; restart the rollout replica "
+                    "an RPC failure; restart the rollout replica "
                     "and its workers"
                 )
+                if self._rpc_failure is not None:
+                    error.__cause__ = RuntimeError(self._rpc_failure)
+                if non_block:
+                    return failed_futures(error)
+                raise error
             if isinstance(method, str):
                 sent_method = method
             else:
@@ -117,28 +154,52 @@ class ExternalZeroMQDistributedExecutor(Executor):
             del method
 
             message = pickle.dumps((sent_method, args, kwargs or {}))
-            for socket, key, sequence in zip(self.sockets, self.keys, self.sequences):
-                socket.send_multipart(sign_message(key, sequence, message, "request"), zmq.DONTWAIT)
+            try:
+                for socket, key, sequence, frame_size in zip(
+                    self.sockets, self.keys, self.sequences, self.frame_sizes
+                ):
+                    socket.send_multipart(sign_message(key, sequence, message, "request", frame_size), zmq.DONTWAIT)
 
-            responses = [socket.recv_multipart() for socket in self.sockets]
-            response_payloads = []
-            verification_errors = []
-            for index, (key, sequence, response) in enumerate(zip(self.keys, self.sequences, responses)):
-                try:
-                    response_payload = verify_message(key, sequence, response, "response")
-                    self.sequences[index] += 1
-                    if not response_payload:
-                        verification_errors.append(f"vLLM rollout worker {index}: empty authenticated response")
-                        continue
-                    response_payloads.append(response_payload)
-                except ValueError as e:
-                    verification_errors.append(f"vLLM rollout worker {index}: {e}")
-
-            if verification_errors:
+                poller = zmq.Poller()
+                pending = {socket: index for index, socket in enumerate(self.sockets)}
+                for socket in pending:
+                    poller.register(socket, zmq.POLLIN)
+                outputs = [None] * len(self.sockets)
+                while pending:
+                    wait_ms = None if deadline is None else max(0, math.ceil((deadline - time.monotonic()) * 1000))
+                    events = dict(poller.poll(wait_ms))
+                    if not events:
+                        raise TimeoutError("Timed out waiting for authenticated vLLM rollout responses")
+                    for socket, event in events.items():
+                        if socket not in pending:
+                            continue
+                        index = pending[socket]
+                        if not event & zmq.POLLIN:
+                            raise RuntimeError(f"vLLM rollout worker {index} socket failed")
+                        response = socket.recv_multipart()
+                        try:
+                            payload = verify_message(self.keys[index], self.sequences[index], response, "response")
+                        except ValueError as e:
+                            raise RuntimeError(f"Invalid authenticated vLLM rollout response from worker {index}: {e}") from e
+                        self.sequences[index] += 1
+                        success, value = pickle.loads(payload)
+                        if type(success) is not bool:
+                            raise RuntimeError(f"Invalid vLLM rollout response status from worker {index}")
+                        if not success:
+                            if isinstance(value, BaseException):
+                                raise value
+                            raise RuntimeError(f"vLLM rollout worker {index} failed: {value}")
+                        outputs[index] = value
+                        poller.unregister(socket)
+                        del pending[socket]
+            except Exception as error:
                 self._closed = True
-                raise RuntimeError("Invalid authenticated vLLM rollout response: " + "; ".join(verification_errors))
-
-            outputs = [pickle.loads(response_payload) for response_payload in response_payloads]
+                self._rpc_failure = f"{type(error).__name__}: {error}"
+                if non_block:
+                    return failed_futures(error)
+                raise
+        finally:
+            self.rpc_lock.release()
 
         # If non_block=True, wrap each output in a Future
         # This is required for compatibility with vLLM v0.13.0+ which expects
@@ -343,15 +404,19 @@ class vLLMHttpServerBase:
         distributed_executor_backend = ExternalZeroMQDistributedExecutor if len(self.workers) > 0 else None
         server_args.distributed_executor_backend = distributed_executor_backend
 
-        zmq_credentials = ray.get([worker.get_zeromq_address.remote() for worker in self.workers])
-        zmq_addresses = [address for address, _ in zmq_credentials]
-        zmq_keys = [key for _, key in zmq_credentials]
+        zmq_credentials = ray.get([
+            worker.get_zeromq_address.remote(self._server_address) for worker in self.workers
+        ])
+        zmq_addresses = [address for address, _, _ in zmq_credentials]
+        zmq_keys = [key for _, key, _ in zmq_credentials]
+        zmq_frame_sizes = [frame_size for _, _, frame_size in zmq_credentials]
         logger.info(
             f"replica_rank={self.replica_rank}, node_rank={self.node_rank}, nnodes={self.nnodes}, "
             f"get worker zmq addresses: {zmq_addresses}"
         )
         os.environ["VERL_VLLM_ZMQ_ADDRESSES"] = ",".join(zmq_addresses)
         os.environ["VERL_VLLM_ZMQ_KEYS"] = json.dumps(zmq_keys)
+        os.environ["VERL_VLLM_ZMQ_FRAME_SIZES"] = json.dumps(zmq_frame_sizes)
 
         # 3. launch server
         try:
@@ -362,6 +427,7 @@ class vLLMHttpServerBase:
         finally:
             os.environ.pop("VERL_VLLM_ZMQ_ADDRESSES", None)
             os.environ.pop("VERL_VLLM_ZMQ_KEYS", None)
+            os.environ.pop("VERL_VLLM_ZMQ_FRAME_SIZES", None)
 
     async def run_server(self, args: argparse.Namespace):
         engine_args = AsyncEngineArgs.from_cli_args(args)
