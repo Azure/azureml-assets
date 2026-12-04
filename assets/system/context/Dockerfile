@@ -1,15 +1,19 @@
 # Build ORAS and Trivy with the latest patched Go release, including the
-# crypto/x509 security fixes in Go 1.27.3.
-ARG GO_VERSION=1.27.3
-# Trivy's upstream download also includes the CVE-2026-111943 fix from v0.76.1.
-ARG TRIVY_VERSION=0.76.1
-ARG ORAS_VERSION=1.3.5
+# net/http security fix in Go 1.27.4 (CVE-2026-97054).
+ARG GO_VERSION=1.27.4
+# Trivy v0.77.0 links go.opentelemetry.io/otel/sdk and otel/trace v1.47.0 (CVE-2026-128085)
+# and golang.org/x/net v0.62.0 in both the source build and the upstream download; that
+# download is built with Go 1.27.4.
+ARG TRIVY_VERSION=0.77.0
+# ORAS v1.4.0 (oras-go v3); its upstream download is built with Go 1.26.11, which fixes the
+# Go 1.26.9 standard-library vulnerabilities in the v1.3.x downloads.
+ARG ORAS_VERSION=1.4.0
 
 # Mode toggles: "build" (compile from source with patched Go + deps) or
-# "install" (download the upstream release binary). Both default to "build"
-# because the upstream releases currently ship vulnerable Go modules / stdlib.
-# Flip an individual ARG to "install" at build time (e.g.
-# `--build-arg TRIVY_MODE=install`) once upstream ships a clean release.
+# "install" (download the upstream release binary). Both default to "build" so the
+# shipped binaries link the pinned GO_VERSION regardless of how upstream releases
+# were built. Flip an individual ARG to "install" at build time (e.g.
+# `--build-arg TRIVY_MODE=install`) when the upstream release is clean.
 ARG TRIVY_MODE=build
 ARG ORAS_MODE=build
 
@@ -83,7 +87,7 @@ RUN git clone --depth 1 --branch v${TRIVY_VERSION} https://github.com/aquasecuri
  && test -x /out/trivy \
  && /out/trivy --version \
  && echo "--- linked Go module versions (verifying CVE-fix pins) ---" \
- && go version -m /out/trivy | grep -E '(stdlib|oras-go|rekor|golang\.org/x/(crypto|mod|net|text)|in-toto-golang|go-git/v5|go-billy/v5|containerd|grpc|buildkit|go-openapi/swag/jsonutils)' \
+ && go version -m /out/trivy | grep -E '(stdlib|oras-go|rekor|golang\.org/x/(crypto|mod|net|text)|in-toto-golang|go-git/v5|go-billy/v5|containerd|grpc|buildkit|go-openapi/swag/jsonutils|go\.opentelemetry\.io/otel/(sdk|trace))' \
  && rm -rf /tmp/trivy
 
 # =========================================
