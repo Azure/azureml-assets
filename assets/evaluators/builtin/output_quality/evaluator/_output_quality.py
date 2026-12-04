@@ -7,6 +7,7 @@ import contextvars
 import functools
 import json
 import logging
+import math
 import os
 from asyncio import CancelledError
 from collections.abc import Mapping
@@ -877,6 +878,27 @@ class OutputQualityEvaluator(ModelEvaluatorBase[Union[str, int]]):
         """Return the effective threshold for an evaluator."""
         return self._threshold.get(name) if isinstance(self._threshold, dict) else self._threshold
 
+    @staticmethod
+    def _parse_score(score: Any) -> Optional[Union[int, float]]:
+        """Return a member's score as a finite number, or None when it is not one.
+
+        The judge sometimes writes a score as a numeric string, such as ``"4"``. The SDK's
+        evaluators accept that, so it is scored as ``4``. Booleans, other strings and
+        non-finite numbers such as NaN are not scores.
+        """
+        if isinstance(score, bool):
+            return None
+        if isinstance(score, str):
+            try:
+                score = float(score)
+            except ValueError:
+                return None
+            if score.is_integer():
+                return int(score)
+        if not isinstance(score, (int, float)) or not math.isfinite(score):
+            return None
+        return score
+
     def _build_aggregate_result(
         self, evaluators: Dict[str, Dict], token_metadata: Dict
     ) -> Dict[str, Union[str, int, float, Dict, None]]:
@@ -896,13 +918,16 @@ class OutputQualityEvaluator(ModelEvaluatorBase[Union[str, int]]):
                 skipped_evaluators.append(name)
                 normalized_evaluators[name] = evaluator_output
                 continue
-            if isinstance(score, bool) or not isinstance(score, (int, float)):
+            parsed_score = self._parse_score(score)
+            if parsed_score is None:
                 raise EvaluationException(
-                    message=f"Invalid score value for {name}: {score}.",
+                    message=f"Invalid score value for {name}: {score!r} ({type(score).__name__}).",
                     blame=ErrorBlame.SYSTEM_ERROR,
                     category=ErrorCategory.FAILED_EXECUTION,
                     target=ExtendedErrorTarget.OUTPUT_QUALITY_EVALUATOR,
                 )
+            score = parsed_score
+            evaluator_output["score"] = score
             if score < evaluator["min"] or score > evaluator["max"]:
                 raise EvaluationException(
                     message=(
