@@ -4,7 +4,8 @@
 """Offline released-SDK checks opt in via AZUREML_COMPAT_SDK_ROOT.
 
 The root must contain azureml-compat-sdk-1.17.0, azureml-compat-sdk-1.18.2,
-azureml-compat-sdk-1.18.8, and azureml-compat-sdk-1.18.9 isolated installations.
+azureml-compat-sdk-1.18.8 and azureml-compat-sdk-1.18.9 isolated installations,
+and azureml-compat-sdk-1.18.10, 1.18.11 and 1.18.12 for the standalone asset checks.
 Tests never install packages or assume global temp targets.
 """
 

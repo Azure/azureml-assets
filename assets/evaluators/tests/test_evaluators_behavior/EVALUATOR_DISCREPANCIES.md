@@ -68,9 +68,9 @@ define `_parse_prompty_output` are shown). A cell value is the returned
 | --- | --- | --- | --- |
 | `coherence` | `error` | `error` | `error` |
 | `groundedness` | `completed` | `error` | `error` |
-| `customer_satisfaction` | `completed` | `raise TypeError` | `error` |
-| `task_adherence` | `completed` | `raise ValueError` | `raise EvaluationException` |
-| `task_completion` | `completed` | `raise ValueError` | `raise EvaluationException` |
+| `customer_satisfaction` | `error` | `error` | `error` |
+| `task_adherence` | `error` | `error` | `raise EvaluationException` |
+| `task_completion` | `error` | `error` | `raise EvaluationException` |
 
 **Recommended convergence:** all evaluators should handle malformed output the
 same deterministic way — prefer `coherence`'s behaviour (return a result dict with
@@ -85,19 +85,30 @@ With a turn-level flow returning `{"status": "completed", "reason": "no score fi
 | Outcome | Evaluators |
 | --- | --- |
 | `raise KeyError` (require extra input before scoring) | `groundedness` (`'context'`) |
-| return a result dict (degrade, no raise) | `relevance`, `customer_satisfaction`, `task_adherence`, `task_completion`, `deflection_rate`, `quality_grader`, `tool_call_success`, `tool_output_utilization` |
-| `raise EvaluationException` | `coherence`, `fluency`, `retrieval`, `similarity`, `response_completeness`, `intent_resolution`, `tool_call_accuracy`, `tool_input_accuracy`, `tool_selection` |
+| return an unscored error row (`<key>_status == "error"`) that keeps the judge's reason and usage | `customer_satisfaction`, `relevance`, `response_completeness`, `task_adherence`, `task_completion`, `tool_call_success`, `tool_output_utilization` |
+| return another result dict (degrade, no raise) | `deflection_rate`, `quality_grader` |
+| `raise EvaluationException` | `coherence`, `fluency`, `retrieval`, `similarity`, `intent_resolution`, `tool_call_accuracy`, `tool_input_accuracy`, `tool_selection` |
 
 The invariant that must always hold (and does today) is that a missing score is
 never an unhandled `TypeError` from `math.isnan(None)`.
 
-**Recommended convergence:** a missing/`NaN` score should consistently raise
-`EvaluationException` with a clear message across all evaluators. The `KeyError`
-case (`groundedness`) should validate its required inputs and raise a typed
-`EvaluationException` instead of a bare `KeyError`. `tool_output_utilization` used
-to raise `KeyError('tool_definitions')` here; tool definitions are now optional (the
-row is skipped as `not_applicable` without them), so with definitions supplied it
-reaches the scoring path and coerces a missing score to `0` (`fail`, `completed`).
+**Recommended convergence:** a missing, null or unusable score should consistently
+produce an unscored error row that keeps the judge's reason and usage, as the
+evaluators in the second row do; raising discards the judge call's usage, which was
+already paid for. The `KeyError` case (`groundedness`) should validate its required
+inputs and raise a typed `EvaluationException` instead of a bare `KeyError`.
+`tool_output_utilization` used to raise `KeyError('tool_definitions')` here; tool
+definitions are now optional (the row is skipped as `not_applicable` without them),
+so with definitions supplied it reaches the scoring path and reports a missing score
+as an unscored error row.
+
+`customer_satisfaction` and the six text evaluators in the second row also treat an
+explicit judge `status="error"` as an error before interpreting any score, and a
+boolean, non-numeric or non-finite score as invalid. The error outcome has no score
+or pass/fail grade and retains the judge's reason and usage metadata. They accept a
+numeric string score such as `"5"`, as the SDK's evaluators do. `task_completion`
+also rejects a score outside 0 to 1 on every SDK, including the SDK's Prompty
+strategy path from 1.18.10, where its strategy is configured with `score_range=(0, 1)`.
 
 ## 6. `deflection_rate` ignores `status="skipped"`
 
@@ -114,4 +125,3 @@ behavior (see `test_deflection_rate_evaluator_behavior.py`).
 **Recommended convergence:** `deflection_rate._do_eval` should honor
 `status="skipped"` / a `None` score the same way the others do (return a
 not-applicable result) instead of coercing to `0`/`pass`.
-
