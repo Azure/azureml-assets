@@ -87,7 +87,7 @@ class JudgeScoreHandlingTests:
         return evaluator(**deepcopy(inputs))
 
     def _assert_unscored_error(self, evaluator: Any, result: Dict[str, Any], message: str) -> None:
-        """The row is an error without a grade that keeps the judge's reason and usage."""
+        """Assert the row is an error without a grade that keeps the judge's reason and usage."""
         key = evaluator._result_key
         assert result[key] is None
         assert result[f"{key}_score"] is None
