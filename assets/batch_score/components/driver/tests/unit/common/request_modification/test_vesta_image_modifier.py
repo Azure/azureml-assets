@@ -216,6 +216,10 @@ def test__b64_from_url_rejects_non_public_address(monkeypatch, make_image_encode
         "192.88.99.1",      # deprecated 6to4 relay anycast (reported as global by ipaddress)
         "0.0.0.0",          # unspecified
         "::ffff:127.0.0.1",  # IPv4-mapped loopback
+        "2002:a9fe:a9fe::1",  # 6to4 embedding the metadata endpoint
+        "2002:a00:5::1",    # 6to4 embedding a private address
+        "64:ff9b::a9fe:a9fe",  # NAT64 embedding the metadata endpoint
+        "64:ff9b::a00:5",   # NAT64 embedding a private address
         "2001:3::1",        # IETF protocol assignment (global on patched Python releases)
         "3fff::1",          # IPv6 documentation
     ]
@@ -226,6 +230,20 @@ def test__b64_from_url_rejects_non_public_address(monkeypatch, make_image_encode
         with pytest.raises(UnsafeUrl):
             image_encoder._b64_from_url("https://malicious.example/image.png")
     assert sent_requests == []
+
+
+def test__b64_from_url_accepts_public_ipv4_embedded_in_6to4_and_nat64(monkeypatch, make_image_encoder):
+    """Test that 6to4 and NAT64 addresses are allowed when the IPv4 address they embed is public."""
+    image_encoder: ImageEncoder = make_image_encoder()
+    image_url = "https://public.example/image.png"
+
+    for address in ["2002:5db8:d822::1", "64:ff9b::5db8:d822"]:  # both embed 93.184.216.34
+        monkeypatch.setattr(
+            "socket.getaddrinfo",
+            lambda host, port, _address=address, **kwargs: [(2, 1, 6, "", (_address, port or 443))])
+        sent_requests = _mock_http(monkeypatch, {image_url: (200, {}, b"image")})
+        assert base64.b64decode(image_encoder._b64_from_url(image_url)) == b"image"
+        assert [request.url for request in sent_requests] == [image_url]
 
 
 def test__b64_from_url_rejects_proxy(monkeypatch, make_image_encoder):

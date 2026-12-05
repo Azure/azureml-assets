@@ -129,7 +129,7 @@ class TestVisionUtilities:
     @pytest.mark.parametrize("address", [
         "127.0.0.1", "10.0.0.5", "172.16.0.1", "192.168.1.1", "100.64.0.1", "0.0.0.0", "169.254.169.254",
         "168.63.129.16", "192.0.0.8", "192.88.99.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.5",
-        "64:ff9b::a9fe:a9fe", "2001:3::1", "3fff::1",
+        "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "2001:3::1", "3fff::1",
     ])
     def test_process_image_url_rejects_non_public_address(self, monkeypatch, address):
         """Test that process_image() does not fetch URLs whose host resolves to a non-public address."""
@@ -147,6 +147,15 @@ class TestVisionUtilities:
         with pytest.raises(UnsafeImageUrlError):
             process_image("http://169.254.169.254/metadata/instance?api-version=2021-02-01&format=.json")
         assert sent_requests == []
+
+    @pytest.mark.parametrize("address", ["2002:1446:f614::1", "64:ff9b::1446:f614"])  # both embed PUBLIC_ADDRESS
+    def test_process_image_url_accepts_public_ipv4_embedded_in_6to4_and_nat64(self, monkeypatch, address):
+        """Test that 6to4 and NAT64 addresses are allowed when the IPv4 address they embed is public."""
+        image_url = "http://images.contoso.com/image.jpg"
+        _mock_dns(monkeypatch, lambda host: address)
+        _mock_http(monkeypatch, {image_url: (200, {}, b"image")})
+
+        assert process_image(image_url) == b"image"
 
     @pytest.mark.parametrize("error", [
         socket.gaierror("Name or service not known"), UnicodeError("label too long"), None,
