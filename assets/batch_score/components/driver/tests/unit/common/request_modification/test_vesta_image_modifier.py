@@ -294,6 +294,20 @@ def test__b64_from_url_rejects_redirect_to_non_http_url(monkeypatch, make_image_
         assert [request.url for request in sent_requests] == [image_url]
 
 
+def test__b64_from_url_rejects_redirect_loop(monkeypatch, make_image_encoder):
+    """Test that redirects are followed only up to the limit requests uses."""
+    image_encoder: ImageEncoder = make_image_encoder()
+    image_url = "https://public.example/image.png"
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        lambda host, port, **kwargs: [(2, 1, 6, "", ("93.184.216.34", port or 443))])
+    sent_requests = _mock_http(monkeypatch, {image_url: (302, {"Location": image_url}, b"")})
+
+    with pytest.raises(UnsuccessfulUrlResponse):
+        image_encoder._b64_from_url(image_url)
+    assert len(sent_requests) == requests.models.DEFAULT_REDIRECT_LIMIT + 1
+
+
 def test__b64_from_url_treats_redirect_without_location_as_final_response(monkeypatch, make_image_encoder):
     """Test that, as in requests, a redirect response with an empty Location is not followed."""
     image_encoder: ImageEncoder = make_image_encoder()
