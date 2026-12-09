@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:20261130.v1
+FROM mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:20261209.v2
 
 RUN mkdir -p /opt/miniconda/
 RUN mkdir -p etc/nginx/sites-available
