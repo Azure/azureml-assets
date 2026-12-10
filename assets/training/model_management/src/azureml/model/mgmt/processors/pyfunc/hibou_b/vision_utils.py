@@ -8,7 +8,6 @@ import PIL
 import pandas as pd
 import base64
 import io
-import re
 import requests
 import torch
 from ast import literal_eval
@@ -16,6 +15,12 @@ import numpy as np
 
 from PIL import Image, UnidentifiedImageError
 from typing import Union
+from urllib.parse import urlsplit
+
+try:
+    from image_download import download_image
+except ModuleNotFoundError:
+    from azureml.model.mgmt.processors.common.image_download import download_image
 
 
 logger = logging.getLogger(__name__)
@@ -73,13 +78,14 @@ def process_image(image: Union[str, bytes]) -> bytes:
     if isinstance(image, bytes):
         return image
     elif isinstance(image, str):
+        if "://" in image and not _is_valid_url(image):
+            raise ValueError(
+                "The provided image string cannot be decoded. Expected format is base64 string or url string."
+            )
         if _is_valid_url(image):
             try:
-                response = requests.get(image)
-                response.raise_for_status()  # Raise exception in case of unsuccessful response code.
-                image = response.content
-                return image
-            except requests.exceptions.RequestException as ex:
+                return download_image(image)
+            except (requests.exceptions.RequestException, ValueError) as ex:
                 raise ValueError(f"Unable to retrieve image from url string due to exception: {ex}")
         else:
             try:
@@ -120,25 +126,10 @@ def _is_valid_url(text: str) -> bool:
     :return: True if url else false
     :rtype: bool
     """
-    regex = (
-        "((http|https)://)(www.)?"
-        + "[a-zA-Z0-9@:%._\\+~#?&//=\\-]"
-        + "{2,256}\\.[a-z]"
-        + "{2,6}\\b([-a-zA-Z0-9@:%"
-        + "._\\+~#?&//=]*)"
-    )
-    p = re.compile(regex)
-
-    # If the string is empty
-    # return false
-    if str is None:
-        return False
-
-    # Return if the string
-    # matched the ReGex
-    if re.search(p, text):
-        return True
-    else:
+    try:
+        parsed = urlsplit(text)
+        return parsed.scheme in ("http", "https") and bool(parsed.hostname)
+    except (TypeError, ValueError):
         return False
 
 
