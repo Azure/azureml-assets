@@ -12,7 +12,7 @@ from azure.identity import ManagedIdentityCredential
 from azure.ai.ml.exceptions import ErrorTarget, ErrorCategory, MlException, ValidationException
 from pathlib import Path
 from subprocess import PIPE, run, STDOUT
-from typing import Tuple
+from typing import List, TextIO, Tuple
 
 from utils.logging_utils import get_logger
 from utils.exceptions import ModelImportErrorStrings
@@ -21,19 +21,19 @@ from utils.exceptions import ModelImportErrorStrings
 logger = get_logger(__name__)
 
 
-def run_command(cmd: str, cwd: Path = "./") -> Tuple[int, str]:
-    """Run the command and returns the result."""
+def run_command(cmd: List[str], cwd: Path = "./", stdout: TextIO = None) -> Tuple[int, str]:
+    """Run an argument list without a shell, optionally capturing output in a file."""
     logger.info(cmd)
     result = run(
         cmd,
         cwd=cwd,
-        shell=True,
-        stdout=PIPE,
+        shell=False,
+        stdout=stdout if stdout is not None else PIPE,
         stderr=STDOUT,
         encoding=sys.stdout.encoding,
         errors="ignore",
     )
-    return result.returncode, result.stdout
+    return result.returncode, result.stdout if result.stdout is not None else ""
 
 
 def get_mlclient(registry_name: str = None):
