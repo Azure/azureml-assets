@@ -14,12 +14,11 @@ ENV PIP_PROGRESS_BAR=off
 # mpi needs to locate libpython from the conda env
 ENV LD_LIBRARY_PATH=$AZUREML_CONDA_ENVIRONMENT_PATH/lib:$LD_LIBRARY_PATH
 
-# OS deps + security updates. ffmpeg and libaio-dev are intentionally omitted:
+# OS dependencies. ffmpeg and libaio-dev are intentionally omitted:
 # MIP3D uses NIFTI/DICOM inputs, and the active trainer does not use deepspeed.
 # The remaining libgl/libsm/libxext/libxrender/libfontconfig set is needed by
 # opencv-headless, matplotlib, and pillow at runtime.
 RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && \
     apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -36,8 +35,6 @@ RUN apt-get update && \
 # Upgrade the vulnerable anyio package in the base Python prefix.
 RUN /opt/miniconda/bin/python -m pip install --no-cache-dir --upgrade "anyio>=4.14.2"
 
-# IMPORTANT (2026-10-26): Python was upgraded from 3.10 to 3.11 for Pillow 13 security fixes.
-# Downstream users must update interpreter-specific paths, wheels, and compiled dependencies for Python 3.11.
 # Step 1: minimal conda env with Python 3.11.
 # Keep this step pure conda-channel — the SAT solver OOMs on ACR Standard build
 # agents when conda + pip resolution run together. Sibling envs split for the
@@ -60,7 +57,7 @@ COPY requirements.txt .
 RUN conda run -p $AZUREML_CONDA_ENVIRONMENT_PATH pip install --no-cache-dir -r requirements.txt
 
 # cryptography is pinned as a transitive dep of azureml-mlflow/AzureML SDK;
-# azureml-mlflow metadata caps it below the patched release, fixes GHSA-g6cj-pr64-35w5.
+# azureml-mlflow metadata caps it below the patched release.
 RUN conda run -p $AZUREML_CONDA_ENVIRONMENT_PATH pip install --no-cache-dir --no-deps --upgrade \
         "cryptography==50.0.0"
 
@@ -104,21 +101,5 @@ RUN set -eu; \
 RUN /azureml-envs/acft-medimageparse-3d-finetune/bin/python -m pip install --no-cache-dir --upgrade 'oauthlib>=4.0.0' && \
     /opt/miniconda/bin/python -m pip install --no-cache-dir --upgrade 'PyJWT>=2.15.0'
 
-# Reassert November 2026 vulnerability-report floors in the scanned Python prefix.
+# Keep the scanned Python prefix above required security floors.
 RUN /opt/miniconda/bin/python -m pip install --no-cache-dir --upgrade 'certifi>=2026.10.19'
-
-# Reassert November 2026 OS-package floors for installed packages only.
-RUN set -eux; \
-    apt-get update; \
-    security_packages="nginx nginx-common nginx-light libbrotli1"; \
-    installed_packages=""; \
-    for package in $security_packages; do \
-        if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed"; then \
-            installed_packages="$installed_packages $package"; \
-        fi; \
-    done; \
-    if [ -n "$installed_packages" ]; then \
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade $installed_packages; \
-    fi; \
-    apt-get clean; \
-    rm -rf /var/lib/apt/lists/*
