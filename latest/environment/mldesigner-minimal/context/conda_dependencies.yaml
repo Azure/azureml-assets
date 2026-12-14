@@ -8,4 +8,4 @@ dependencies:
 - pip:
   - PyJWT>=2.15.0
   - urllib3>=2.8.0
-  - mldesigner==None
+  - mldesigner==0.1.0b23
