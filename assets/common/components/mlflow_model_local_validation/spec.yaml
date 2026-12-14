@@ -16,7 +16,7 @@ command: >-
   python -u run_mlflow_model_local_validation.py
   --model-path ${{inputs.model_path}}
   $[[--test-data-path ${{inputs.test_data_path}}]]
-  $[[--column-rename-map "${{inputs.column_rename_map}}"]]
+  $[[--column-rename-map '${{inputs.column_rename_map}}']]
   $[[--task-name ${{inputs.task_name}}]]
   --output-model-path ${{outputs.mlflow_model_folder}}
 
