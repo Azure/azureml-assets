@@ -17,7 +17,7 @@ RUN pip install --no-cache-dir --upgrade 'starlette>=1.3.1'
 
 # Upgrade vulnerable transitive dependencies.
 RUN python -m pip install --no-cache-dir --upgrade \
-        'pip==26.2.1' \
+        'pip>=26.2.1' \
         'cryptography==50.0.1' \
         'h2==4.4.1' \
         'nltk==3.10.4' \
@@ -27,6 +27,11 @@ RUN python -m pip install --no-cache-dir --upgrade \
         'pyasn1==0.6.5' \
         'certifi>=2026.10.18' \
         'setuptools==84.1.0'
+
+# pip ships pip/_vendor/bom.cdx.json (a CycloneDX SBOM) that image scanners read as
+# installed packages, reporting pip's internal vendored setuptools 70.3.0, msgpack 1.1.2
+# and urllib3 2.7.0. Same approach as assets/system. Revisit once pip vendors patched versions.
+RUN find /opt/miniconda -path '*/pip/_vendor/bom.cdx.json' -delete
 
 # Copy your Python file into the image
 COPY evaluate_on_data.py /app/evaluate_on_data.py

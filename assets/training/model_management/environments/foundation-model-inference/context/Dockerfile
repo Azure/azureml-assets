@@ -35,7 +35,7 @@ ENV AZUREML_CONDA_ENVIRONMENT_PATH=/azureml-envs/default
 
 RUN conda create -y \
     -p ${AZUREML_CONDA_ENVIRONMENT_PATH} \
-    python=3.10 \
+    python=3.11 \
     -c conda-forge
 
 # Activate environment via PATH
@@ -45,10 +45,11 @@ ENV CONDA_PREFIX=${AZUREML_CONDA_ENVIRONMENT_PATH}
 
 WORKDIR /
 
-# When copied to assets repo, change to install from public pypi
-RUN pip install llm-optimized-inference==0.2.61 --no-cache-dir
+# llm-optimized-inference is no longer published to public PyPI; install the bundled wheel
+COPY packages/llm_optimized_inference-0.2.62-py3-none-any.whl /tmp/packages/
+RUN pip install --no-cache-dir /tmp/packages/llm_optimized_inference-0.2.62-py3-none-any.whl && \
+    rm -rf /tmp/packages
 
-RUN pip install --no-cache-dir --no-deps flashinfer-python==0.6.16.post4
 
 # pip ships an internal bom.cdx.json documenting old vendored msgpack/setuptools
 # versions (unrelated to installed site-packages); strip it so scanners don't
