@@ -11,6 +11,6 @@ dependencies:
   - oauthlib>=4.0.0
   - PyJWT>=2.15.0
   - urllib3>=2.8.0
-  - azure-ai-ml==1.35.2
+  - azure-ai-ml==1.36.0
   - azureml-mlflow==1.62.0.post7
   - mldesigner==0.1.0b23
