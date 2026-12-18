@@ -10,6 +10,7 @@ import sys
 import torch
 
 from abc import ABC, abstractmethod
+from inspect import signature
 from mlflow.models.signature import ModelSignature
 from mlflow.pyfunc import PyFuncModel
 from mlflow.types import DataType
@@ -114,6 +115,7 @@ class PyFuncMLFLowConvertor(MLFLowConvertorInterface, ABC):
         :type metadata: Optional[Dict]. Defaults to {}.
         """
         signatures = self._signatures or self.get_model_signature()
+        code_path_arg = "code_paths" if "code_paths" in signature(mlflow.pyfunc.save_model).parameters else "code_path"
         # set metadata info
         metadata.update(fetch_mlflow_acft_metadata(
             base_model_name=self._model_id,
@@ -127,8 +129,8 @@ class PyFuncMLFLowConvertor(MLFLowConvertorInterface, ABC):
             pip_requirements=pip_requirements,
             conda_env=conda_env,
             signature=signatures,
-            code_path=code_path,
             metadata=metadata,
+            **{code_path_arg: code_path},
         )
 
         logger.info("Model saved successfully.")

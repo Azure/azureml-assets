@@ -1,0 +1,25 @@
+accelerate==1.5.2
+applicationinsights==0.11.10
+azure-ai-ml==1.35.2
+azureml-automl-core==1.62.0.post3
+azureml-core==1.61.0.post4
+azureml-dataset-runtime==1.62.0.post1
+azureml-evaluate-mlflow==0.0.91
+azureml-metrics[all]==0.0.91
+azureml-mlflow==1.62.0.post7
+azureml-telemetry==1.62.0
+datasets==4.8.4
+diffusers==0.33.1
+ffmpeg-python==0.2.0
+langcodes==3.5.0
+mlflow==3.18.0
+numpy==1.26.4
+pandas==2.2.3
+Pillow==13.0.0
+pyarrow==23.0.1
+sentencepiece==0.2.1
+# azureml-metrics 0.0.91 imports pkg_resources, which setuptools 81 removed.
+setuptools==80.9.0
+timm==1.0.9
+transformers==4.50.0
+wget==3.2
