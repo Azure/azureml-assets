@@ -141,11 +141,34 @@ RUN apt-get update && \
     apt-get clean -y && \
     rm -rf /var/lib/apt/lists/* 
                
-# Update to latest redis       
-RUN apt-get update && apt-get install -y lsb-release && \
-    curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg && \
-    echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/redis.list && \
-    apt-get update && apt-get install -y redis
+# Install Redis using the verified APT signing key.
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y lsb-release; \
+    redis_key_dir="$(mktemp -d)"; \
+    trap 'rm -rf -- "$redis_key_dir"' EXIT; \
+    redis_fingerprint=7D18B3118601AE8E7164060C1DAFBC586C45B649; \
+    curl -fsSL https://packages.redis.io/keys/deb -o "$redis_key_dir/redis.asc"; \
+    gpg --no-options --homedir "$redis_key_dir" --batch --with-colons --with-fingerprint \
+        --show-keys "$redis_key_dir/redis.asc" > "$redis_key_dir/key-info"; \
+    awk -F: -v now="$(date +%s)" -v expected="$redis_fingerprint" \
+        '$1 == "pub" { \
+            keys++; primary = 1; \
+            usable = ($2 !~ /^[ired]$/ && $12 ~ /S/ && $12 !~ /D/ && \
+                $6 ~ /^[0-9]+$/ && $6 <= now && ($7 == "" || ($7 ~ /^[0-9]+$/ && $7 > now))); \
+         } \
+         $1 == "sub" { primary = 0 } \
+         $1 == "fpr" && primary { fingerprint = $10; primary = 0 } \
+         END { exit !(keys == 1 && usable && fingerprint == expected) }' \
+        "$redis_key_dir/key-info" || { echo "Expected one usable Redis APT signing key ($redis_fingerprint)" >&2; exit 1; }; \
+    gpg --no-options --homedir "$redis_key_dir" --batch --dearmor \
+        -o "$redis_key_dir/redis.gpg" "$redis_key_dir/redis.asc"; \
+    install -m 0644 "$redis_key_dir/redis.gpg" /usr/share/keyrings/redis-archive-keyring.gpg; \
+    redis_suite="$(lsb_release -cs)"; \
+    printf 'deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb %s main\n' \
+        "$redis_suite" > /etc/apt/sources.list.d/redis.list; \
+    apt-get -o APT::Update::Error-Mode=any update; \
+    apt-get install -y redis
 
 # Inference
 # Copy logging utilities, nginx and rsyslog configuration files, IOT server binary, etc.
