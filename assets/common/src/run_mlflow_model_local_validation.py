@@ -22,11 +22,7 @@ logger = get_logger(__name__)
 custom_dimensions.app_name = AppName.MLFLOW_MODEL_LOCAL_VALIDATION
 
 ENV_PREFIX = "/azureml-envs/inferencing"
-LOCAL_VALIDATION_OUT_FILE = "output.log"
 CONDA_FILE_NAME = "conda.yaml"
-CREATE_CONDA_CMD = "conda env create -p {} -f {} -q"
-CONDA_LIST = "conda list -p {}"
-CONDA_EXEC_CMD = "conda run -p {} {}"
 SCRIPT_PATH = "scripts/validate_model.py"
 
 
@@ -66,7 +62,7 @@ def run():
 
     # create conda env
     logger.info("Creating conda env")
-    exit_code, stdout = run_command(CREATE_CONDA_CMD.format(ENV_PREFIX, CONDA_FILE_NAME))
+    exit_code, stdout = run_command(["conda", "env", "create", "-p", ENV_PREFIX, "-f", CONDA_FILE_NAME, "-q"])
     if exit_code != 0:
         logger.warning(f"Error in creating conda env. Error details {stdout}")
         message = ModelImportErrorStrings.CONDA_ENV_CREATION_ERROR
@@ -76,7 +72,7 @@ def run():
             error=stdout
         )
 
-    exit_code, stdout = run_command(CONDA_LIST.format(ENV_PREFIX))
+    exit_code, stdout = run_command(["conda", "list", "-p", ENV_PREFIX])
     if exit_code != 0:
         message = "Error in listing env at {ENV_PREFIX}. Error details {stdout}"
         logger.warning(message.format(ENV_PREFIX=ENV_PREFIX, stdout=stdout))
@@ -87,27 +83,22 @@ def run():
         )
     logger.info(f"pip list: \n{stdout}")
 
-    cmd = f"python {SCRIPT_PATH} --model-path {model_dir}"
+    run_script_cmd = ["conda", "run", "-p", ENV_PREFIX, "python", SCRIPT_PATH, "--model-path", str(model_dir)]
     if test_data_path:
-        cmd += f" --test-data-path {test_data_path}"
+        run_script_cmd += ["--test-data-path", str(test_data_path)]
     if col_rename_map_str:
-        cmd += f" --column-rename-map '{col_rename_map_str}'"
-    cmd += f" > {LOCAL_VALIDATION_OUT_FILE} 2>&1"
-
-    run_script_cmd = CONDA_EXEC_CMD.format(ENV_PREFIX, cmd)
-    logger.info(f"cmd string: {run_script_cmd}")
+        run_script_cmd += ["--column-rename-map", col_rename_map_str]
+    logger.info(f"cmd: {run_script_cmd}")
 
     exit_code, stdout = run_command(run_script_cmd)
-    if os.path.exists(LOCAL_VALIDATION_OUT_FILE):
-        # read script logs and feed to logger handler here
-        with open(LOCAL_VALIDATION_OUT_FILE) as f:
-            for line in f:
-                logger.info(f"[SCRIPT_LOG] {line}")
+    if stdout:
+        for line in stdout.splitlines():
+            logger.info(f"[SCRIPT_LOG] {line}")
     else:
         logger.warning("local validation script execution log was not captured")
 
     if exit_code != 0:
-        logger.warning(f"Local validation failed. Error {stdout}")
+        logger.warning(f"Local validation failed with exit code {exit_code}. See [SCRIPT_LOG] lines above.")
         message = ModelImportErrorStrings.MLFLOW_LOCAL_VALIDATION_ERROR
         raise MlException(
             message=message, no_personal_data_message=message,
