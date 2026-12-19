@@ -47,9 +47,17 @@ RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80-retries && \
     apt-get clean -y && \
     rm -rf /var/lib/apt/lists/* 
 
-# Update to latest redis
-RUN apt-get update && apt-get install -y lsb-release && \
-    curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg && \
+# Install Redis using its replacement APT key, and pin the trusted fingerprint.
+RUN apt-get update && apt-get install -y lsb-release gpg && \
+    rm -f /usr/share/keyrings/redis-archive-keyring.gpg && \
+    curl -fsSL https://packages.redis.io/keys/deb -o /tmp/redis-archive-keyring.asc && \
+    redis_key_info="$(gpg --batch --show-keys --with-colons --fingerprint /tmp/redis-archive-keyring.asc)" && \
+    redis_fingerprints="$(printf '%s\n' "$redis_key_info" | awk -F: '$1 == "pub" { primary = 1 } $1 == "fpr" && primary { print $10; primary = 0 }')" && \
+    { test "$redis_fingerprints" = "7D18B3118601AE8E7164060C1DAFBC586C45B649" || \
+      { echo "Unexpected Redis APT key fingerprint(s): $redis_fingerprints" >&2; exit 1; }; } && \
+    gpg --dearmor --yes -o /usr/share/keyrings/redis-archive-keyring.gpg /tmp/redis-archive-keyring.asc && \
+    chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg && \
+    rm -f /tmp/redis-archive-keyring.asc && \
     echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/redis.list && \
     apt-get update && apt-get install -y redis
 
