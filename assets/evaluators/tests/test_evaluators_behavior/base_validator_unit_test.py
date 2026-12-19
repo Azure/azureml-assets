@@ -80,30 +80,34 @@ class _ValidatorUnitTestSupport:
     # than the conventional "not_applicable".
     _PARSE_SKIPPED_RESULT = {"customer_satisfaction": "skipped"}
 
+    # A completed score the evaluator grades; task_completion only accepts 0 to 1.
+    _PARSE_COMPLETED_SCORE = {"task_completion": 1}
+
     # Expected outcome of _parse_prompty_output for three malformed llm_outputs,
     # in order: (missing-score dict, non-numeric-score dict, non-dict output).
     # A string is the returned "<key>_status"; an exception class means it raises.
     _PARSE_MALFORMED_EXPECTATIONS = {
         "coherence": ("error", "error", "error"),
-        "customer_satisfaction": ("completed", TypeError, "error"),
+        "customer_satisfaction": ("error", "error", "error"),
         "groundedness": ("completed", "error", "error"),
-        "task_adherence": ("completed", ValueError, EvaluationException),
-        "task_completion": ("completed", ValueError, EvaluationException),
+        "task_adherence": ("error", "error", EvaluationException),
+        "task_completion": ("error", "error", EvaluationException),
         "deflection_rate": ("completed", "completed", EvaluationException),
     }
 
     # _do_eval with a missing score: groundedness raises KeyError (it requires 'context'
-    # before scoring); the evaluators below degrade to a result dict; every other
-    # evaluator raises EvaluationException.
+    # before scoring); the evaluators below return an unscored error or other result dict;
+    # every other evaluator raises EvaluationException.
     _DO_EVAL_MISSING_SCORE_KEYERROR = frozenset({"groundedness"})
     _DO_EVAL_MISSING_SCORE_RETURNS_DICT = frozenset(
         {
-            "relevance",
             "customer_satisfaction",
-            "task_adherence",
-            "task_completion",
             "deflection_rate",
             "quality_grader",
+            "relevance",
+            "response_completeness",
+            "task_adherence",
+            "task_completion",
             "tool_call_success",
             "tool_output_utilization",
         }
@@ -112,6 +116,7 @@ class _ValidatorUnitTestSupport:
     # Extra inputs an evaluator needs to get past its own input guards and reach the scoring path.
     # tool_output_utilization skips the row as not applicable when tool_definitions is absent.
     _DO_EVAL_EXTRA_INPUTS = {
+        "response_completeness": {"ground_truth": "The expected answer."},
         "tool_output_utilization": {
             "tool_definitions": [
                 {"name": "search", "description": "Search.", "parameters": {"type": "object", "properties": {}}}
@@ -1189,7 +1194,10 @@ class ConversationSerializationUnitTests(_ValidatorUnitTestSupport):
             pytest.skip("no _parse_prompty_output")
         result_key = evaluator._result_key
         res = evaluator._parse_prompty_output(
-            {"llm_output": {"status": "completed", "score": 4, "reason": "r", "properties": {}}}
+            {"llm_output": {
+                "status": "completed", "score": self._PARSE_COMPLETED_SCORE.get(result_key, 4),
+                "reason": "r", "properties": {},
+            }}
         )
         assert res[f"{result_key}_result"] in ("pass", "fail")
         assert isinstance(res[result_key], (int, float)) and not isinstance(res[result_key], bool)

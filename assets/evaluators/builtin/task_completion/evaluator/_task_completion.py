@@ -3,6 +3,7 @@
 import os
 import logging
 import json
+import math
 from asyncio import CancelledError
 from enum import Enum
 from typing import Dict, Union, List, Optional, Any, Tuple
@@ -591,6 +592,9 @@ class TaskCompletionEvaluator(ModelEvaluatorBase[Union[str, int]]):
             "timeout": self._LLM_CALL_TIMEOUT,
             "error_target": ExtendedErrorTarget.TASK_COMPLETION_EVALUATOR,
             "binary_cutoff": 1.0,
+            # The asset reports unusable judge output itself; the strategy still refuses any it is handed.
+            "score_range": (0, 1),
+            "missing_score": None,
             "top_level_usage": True,
         }
         self._strategy = self._multi_turn_strategy = None
@@ -986,7 +990,7 @@ class TaskCompletionEvaluator(ModelEvaluatorBase[Union[str, int]]):
         # Remove keys not consumed by the single-turn prompty to avoid leaking extra kwargs
         eval_input.pop("messages", None)
 
-        if self._strategy is not None:
+        if self._strategy is not None and not self._uses_prompty_strategy():
             return await self._strategy.evaluate(eval_input)
         return self._parse_prompty_output(await self._flow(timeout=self._LLM_CALL_TIMEOUT, **eval_input))
 
@@ -1008,18 +1012,57 @@ class TaskCompletionEvaluator(ModelEvaluatorBase[Union[str, int]]):
         if tool_definitions:
             prompty_kwargs["tool_definitions"] = reformat_tool_definitions(tool_definitions, logger)
 
-        if self._multi_turn_strategy is not None:
+        if self._multi_turn_strategy is not None and not self._uses_prompty_strategy():
             return await self._multi_turn_strategy.evaluate(prompty_kwargs)
         return self._parse_prompty_output(
             await self._multi_turn_flow(timeout=self._LLM_CALL_TIMEOUT, **prompty_kwargs)
         )
 
+    def _uses_prompty_strategy(self) -> bool:
+        """Return whether the SDK's prompty strategy parses judge output, rather than a Decision strategy.
+
+        The asset then calls the prompty flow itself, so it can check the judge's output before the
+        strategy parses it.
+        """
+        return (
+            isinstance(PromptyEvaluationStrategy, type) and isinstance(self._strategy, PromptyEvaluationStrategy)
+        )
+
+    @staticmethod
+    def _unusable_judge_output(answer: Dict) -> Optional[str]:
+        """Return why the judge's output cannot be graded, or None when it holds a usable score.
+
+        A judge that reports an error, or whose score is missing, null, a boolean or not a
+        number from 0 to 1, is not graded: {"score": 2} -> "Evaluator returned an invalid score: 2."
+        """
+        if answer.get("status") == "error":
+            return "The judge reported an error."
+        score = answer.get("score")
+        if score is None:
+            return "Evaluator returned a missing or null score."
+        try:
+            usable = not isinstance(score, bool) and math.isfinite(float(score)) and 0 <= float(score) <= 1
+        except (TypeError, ValueError):
+            usable = False
+        return None if usable else f"Evaluator returned an invalid score: {score!r}."
+
     def _parse_prompty_output(self, model_output_dict: Dict) -> Dict[str, Union[int, str]]:
-        if self._strategy is not None:
+        if self._strategy is not None and not self._uses_prompty_strategy():
             return self._strategy.parse(model_output_dict)
         answer = (
             model_output_dict.get("llm_output", model_output_dict) if isinstance(model_output_dict, dict) else None
         )
+        if isinstance(answer, dict) and answer.get("status", "completed") != "skipped":
+            unusable = self._unusable_judge_output(answer)
+            if unusable is not None:
+                reason = answer.get("reason")
+                properties = answer.get("properties")
+                return self._build_result(
+                    None, "error", f"{unusable} {reason}" if reason else unusable, "error",
+                    properties if isinstance(properties, dict) else {}, model_output_dict,
+                )
+        if self._strategy is not None:
+            return self._strategy.parse(model_output_dict)
         if not isinstance(answer, dict):
             raise EvaluationException(
                 message="Evaluator returned invalid output.",
@@ -1032,7 +1075,7 @@ class TaskCompletionEvaluator(ModelEvaluatorBase[Union[str, int]]):
                 None, "not_applicable", f"Not applicable: {answer.get('reason', '')}", "skipped",
                 answer.get("properties", {}) or {}, model_output_dict,
             )
-        score = float(answer.get("score", 0))
+        score = float(answer["score"])
         return self._build_result(
             score, "pass" if score >= 1.0 else "fail", answer.get("reason", ""), "completed",
             answer.get("properties", {}) or {}, model_output_dict,

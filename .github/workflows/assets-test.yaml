@@ -160,7 +160,7 @@ jobs:
     name: Test released evaluator SDK compatibility
     if: contains(needs.check-directory-file-changes.outputs.files-changed, 'assets/evaluators/')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     needs: [check-execution-context, check-directory-file-changes]
     permissions:
       contents: read
@@ -181,7 +181,7 @@ jobs:
       - name: Prepare isolated released SDK installations
         run: |
           python -m pip install pytest azure-ai-evaluation==1.18.9
-          for version in 1.17.0 1.18.2 1.18.8 1.18.9; do
+          for version in 1.17.0 1.18.2 1.18.8 1.18.9 1.18.10 1.18.11 1.18.12; do
             python -m pip install --target "$AZUREML_COMPAT_SDK_ROOT/azureml-compat-sdk-$version" "azure-ai-evaluation==$version"
           done
 
@@ -196,16 +196,33 @@ jobs:
           import xml.etree.ElementTree as ET
           report = ET.parse(Path(os.environ["pytest_reports"]) / "released-sdk-compatibility.xml")
           cases = report.findall(".//testcase")
-          assert len(cases) == 76, f"Expected all 76 released SDK cases, got {len(cases)}"
+          assert len(cases) == 82, f"Expected all 82 released SDK cases, got {len(cases)}"
           assert not report.findall(".//skipped"), "Released SDK compatibility cases must not skip in CI"
           PY
+
+      # Text evaluators parse judge output through the SDK's Prompty strategy from 1.18.10; run their
+      # judge score cases on the SDK the evaluation service pins.
+      - name: Run judge score cases on the service SDK
+        run: |
+          python -m pip install azure-ai-evaluation==1.18.12 pytest-asyncio
+          python -m pytest \
+            assets/evaluators/tests/test_evaluators_behavior/test_customer_satisfaction_evaluator_behavior.py \
+            assets/evaluators/tests/test_evaluators_behavior/test_relevance_evaluator_behavior.py \
+            assets/evaluators/tests/test_evaluators_behavior/test_response_completeness_evaluator_behavior.py \
+            assets/evaluators/tests/test_evaluators_behavior/test_task_adherence_evaluator_behavior.py \
+            assets/evaluators/tests/test_evaluators_behavior/test_task_completion_evaluator_behavior.py \
+            assets/evaluators/tests/test_evaluators_behavior/test_tool_call_success_evaluator_behavior.py \
+            assets/evaluators/tests/test_evaluators_behavior/test_tool_output_utilization_evaluator_behavior.py \
+            -k "JudgeScores or NoneScoreHandling" --junitxml="$pytest_reports/service-sdk-judge-scores.xml"
 
       - name: Upload test results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: ${{ env.pytest_reports }}-released-sdk-compatibility
-          path: ${{ env.pytest_reports }}/released-sdk-compatibility.xml
+          path: |
+            ${{ env.pytest_reports }}/released-sdk-compatibility.xml
+            ${{ env.pytest_reports }}/service-sdk-judge-scores.xml
 
   candidate-native-sdk:
     name: Test candidate Decision SDK wheel
