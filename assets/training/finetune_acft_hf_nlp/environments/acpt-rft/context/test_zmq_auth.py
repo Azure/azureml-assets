@@ -24,9 +24,9 @@ from cryptography.x509.oid import NameOID
 
 from zmq_auth import (
     sign_message,
-    validate_ray_tls_for_addresses,
+    validate_ray_transport_for_addresses,
     verify_message,
-    verify_ray_worker_tls,
+    verify_ray_worker_transport,
 )
 
 
@@ -43,6 +43,19 @@ class ZmqAuthTests(unittest.TestCase):
             verify_message(key, 0, frames, "request"),
             payload,
         )
+
+    def test_chunked_payload_round_trip_and_tampering(self):
+        """Large payloads use bounded frames without weakening authentication."""
+        key = b"k" * 32
+        payload = b"multimodal input" * 8
+        frames = sign_message(key, 0, payload, "request", max_frame_size=32)
+
+        self.assertGreater(len(frames), 3)
+        self.assertTrue(all(len(frame) <= 32 for frame in frames))
+        self.assertEqual(verify_message(key, 0, frames, "request"), payload)
+        frames[2] = b"x" + frames[2][1:]
+        with self.assertRaises(ValueError):
+            verify_message(key, 0, frames, "request")
 
     def test_rejects_tampered_payload(self):
         """A modified payload is rejected."""
@@ -79,11 +92,16 @@ class ZmqAuthTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sign_message(b"too-short", 0, b"payload", "request")
 
+    def test_rejects_frame_limit_smaller_than_signature(self):
+        """Every frame limit must accommodate the authentication signature."""
+        with self.assertRaises(ValueError):
+            sign_message(b"k" * 32, 0, b"payload", "request", max_frame_size=31)
+
     def test_tcp_requires_ray_tls(self):
         """TCP worker credentials require Ray TLS configuration."""
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "RAY_USE_TLS"):
-                validate_ray_tls_for_addresses(
+                validate_ray_transport_for_addresses(
                     ["tcp://10.0.0.2:1234"]
                 )
 
@@ -99,10 +117,11 @@ class ZmqAuthTests(unittest.TestCase):
                 "RAY_TLS_SERVER_CERT": cert.name,
                 "RAY_TLS_SERVER_KEY": key.name,
                 "RAY_TLS_CA_CERT": ca.name,
+                "VERL_VLLM_ALLOW_PRIVATE_RAY_WITHOUT_TLS": "1",
             }
             with patch.dict("os.environ", env, clear=True):
                 with self.assertRaises(RuntimeError):
-                    validate_ray_tls_for_addresses(["tcp://10.0.0.2:1234"])
+                    validate_ray_transport_for_addresses(["tcp://10.0.0.2:1234"])
 
 
 class RayTlsTests(unittest.TestCase):
@@ -113,6 +132,18 @@ class RayTlsTests(unittest.TestCase):
         """Create a local test CA and certificate for mutual TLS."""
         cls.directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.directory.cleanup)
+        cls.environment = cls._make_environment(
+            "ip", x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+        )
+        cls.dns_environment = cls._make_environment(
+            "dns", x509.DNSName("127.0.0.1"),
+        )
+        cls.mismatch_environment = cls._make_environment(
+            "mismatch", x509.DNSName("127.0.0.2"),
+        )
+
+    @classmethod
+    def _make_environment(cls, name, alternative_name):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         subject = x509.Name([
             x509.NameAttribute(NameOID.COMMON_NAME, "rollout-test"),
@@ -129,19 +160,19 @@ class RayTlsTests(unittest.TestCase):
             .add_extension(x509.BasicConstraints(ca=True, path_length=None),
                            critical=True)
             .add_extension(x509.SubjectAlternativeName([
-                x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                alternative_name,
             ]), critical=False)
             .sign(key, hashes.SHA256())
         )
-        cert_path = Path(cls.directory.name) / "cert.pem"
-        key_path = Path(cls.directory.name) / "key.pem"
+        cert_path = Path(cls.directory.name) / f"{name}-cert.pem"
+        key_path = Path(cls.directory.name) / f"{name}-key.pem"
         cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
         key_path.write_bytes(key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption(),
         ))
-        cls.environment = {
+        return {
             "RAY_USE_TLS": "1",
             "RAY_TLS_SERVER_CERT": str(cert_path),
             "RAY_TLS_SERVER_KEY": str(key_path),
@@ -149,15 +180,16 @@ class RayTlsTests(unittest.TestCase):
         }
 
     @contextmanager
-    def listener(self, tls):
+    def listener(self, tls, environment=None, allow_disconnect=False):
         """Serve a TLS or plaintext endpoint without needing GPUs or Ray."""
+        environment = environment or self.environment
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(
-            self.environment["RAY_TLS_SERVER_CERT"],
-            self.environment["RAY_TLS_SERVER_KEY"],
+            environment["RAY_TLS_SERVER_CERT"],
+            environment["RAY_TLS_SERVER_KEY"],
         )
         context.load_verify_locations(
-            self.environment["RAY_TLS_CA_CERT"],
+            environment["RAY_TLS_CA_CERT"],
         )
         context.verify_mode = ssl.CERT_REQUIRED
         errors = []
@@ -174,10 +206,13 @@ class RayTlsTests(unittest.TestCase):
                             with context.wrap_socket(
                                 connection, server_side=True,
                             ) as secure:
-                                secure.recv(33)
-                                secure.sendall(b"\x00")
+                                if secure.recv(33):
+                                    secure.sendall(b"\x00")
                         else:
                             connection.sendall(b"not a TLS listener")
+                except (ConnectionAbortedError, ConnectionResetError, ssl.SSLEOFError) as exc:
+                    if not allow_disconnect:
+                        errors.append(exc)
                 except Exception as exc:
                     errors.append(exc)
 
@@ -190,7 +225,7 @@ class RayTlsTests(unittest.TestCase):
                 self.assertFalse(thread.is_alive())
                 self.assertEqual(errors, [])
 
-    def credentials(self):
+    def credentials(self, address="tcp://127.0.0.1:1234", caller_ip="127.0.0.1"):
         """Load the actual worker key-return method without GPU imports."""
         source = Path(__file__).with_name("vllm_rollout").read_text(
             encoding="utf-8",
@@ -205,14 +240,15 @@ class RayTlsTests(unittest.TestCase):
             if isinstance(node, ast.FunctionDef)
             and node.name == "get_zeromq_address"
         )
-        namespace = {"verify_ray_worker_tls": verify_ray_worker_tls}
+        namespace = {"verify_ray_worker_transport": verify_ray_worker_transport}
         exec(compile(ast.Module(body=[method], type_ignores=[]),
                      "vllm_rollout", "exec"), namespace)
         worker = SimpleNamespace(
-            address="tcp://127.0.0.1:1234",
+            address=address,
             _zmq_auth_key=b"k" * 32,
+            _zmq_max_frame_size=64,
         )
-        return namespace["get_zeromq_address"](worker)
+        return namespace["get_zeromq_address"](worker, caller_ip)
 
     def test_refuses_key_without_tls(self):
         """Key release fails even when the caller uses effective nnodes=1."""
@@ -241,13 +277,79 @@ class RayTlsTests(unittest.TestCase):
             ):
                 self.assertEqual(
                     self.credentials(),
-                    ("tcp://127.0.0.1:1234", (b"k" * 32).hex()),
+                    ("tcp://127.0.0.1:1234", (b"k" * 32).hex(), 64),
                 )
+
+    def test_releases_private_key_without_tls_when_allowed(self):
+        """Private plaintext Ray is allowed only with the explicit setting."""
+        environment = {"VERL_VLLM_ALLOW_PRIVATE_RAY_WITHOUT_TLS": "1"}
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("zmq_auth._ray_worker_rpc_address",
+                  return_value=("10.0.0.2", 1234)),
+        ):
+            self.assertEqual(
+                self.credentials("tcp://10.0.0.2:1234", "10.0.0.3"),
+                ("tcp://10.0.0.2:1234", (b"k" * 32).hex(), 64),
+            )
+
+    def test_refuses_public_rollout_address_without_tls(self):
+        """The private-network setting does not allow public rollout IPs."""
+        environment = {"VERL_VLLM_ALLOW_PRIVATE_RAY_WITHOUT_TLS": "1"}
+        with patch.dict(os.environ, environment, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "RAY_USE_TLS"):
+                self.credentials("tcp://8.8.8.8:1234")
+
+    def test_refuses_public_ray_address_without_tls(self):
+        """The Ray worker itself must also use a private IP."""
+        environment = {"VERL_VLLM_ALLOW_PRIVATE_RAY_WITHOUT_TLS": "1"}
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            patch("zmq_auth._ray_worker_rpc_address",
+                  return_value=("8.8.8.8", 1234)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "must be private"):
+                self.credentials("tcp://10.0.0.2:1234", "10.0.0.3")
+
+    def test_refuses_public_ray_caller_without_tls(self):
+        """A private worker cannot send its key to a public Ray caller."""
+        environment = {"VERL_VLLM_ALLOW_PRIVATE_RAY_WITHOUT_TLS": "1"}
+        with patch.dict(os.environ, environment, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "Ray caller IP"):
+                self.credentials("tcp://10.0.0.2:1234", "8.8.8.8")
+
+    def test_accepts_ray_dns_ip_san_and_true_tls_flag(self):
+        """Ray's DNS-encoded IP SAN and boolean TLS setting are supported."""
+        environment = {**self.dns_environment, "RAY_USE_TLS": "true"}
+        with self.listener(tls=True, environment=environment) as address:
+            with (
+                patch.dict(os.environ, environment, clear=True),
+                patch("zmq_auth._ray_worker_rpc_address",
+                      return_value=address),
+            ):
+                self.assertEqual(
+                    self.credentials(),
+                    ("tcp://127.0.0.1:1234", (b"k" * 32).hex(), 64),
+                )
+
+    def test_refuses_mismatched_ray_certificate(self):
+        """A trusted CA does not permit a certificate for another IP."""
+        environment = self.mismatch_environment
+        with self.listener(tls=True, environment=environment, allow_disconnect=True) as address:
+            with (
+                patch.dict(os.environ, environment, clear=True),
+                patch("zmq_auth._ray_worker_rpc_address",
+                      return_value=address),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "verified TLS") as error:
+                    self.credentials()
+                self.assertIsInstance(error.exception.__cause__, ssl.CertificateError)
+                self.assertIn("does not match 127.0.0.1", str(error.exception.__cause__))
 
     def test_ipc_does_not_require_ray_tls(self):
         """Local IPC preserves its existing behavior without TLS settings."""
         with patch.dict(os.environ, {}, clear=True):
-            verify_ray_worker_tls("ipc:///tmp/rollout-test.ipc")
+            verify_ray_worker_transport("ipc:///tmp/rollout-test.ipc")
 
 
 if __name__ == "__main__":

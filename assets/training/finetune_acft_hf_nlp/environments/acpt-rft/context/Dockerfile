@@ -232,7 +232,9 @@ RUN sed -i 's/\r$//' /opt/conda/envs/ptca/bin/acft-rft-cuda-preflight && \
     chmod +x /opt/conda/envs/ptca/bin/acft-rft-cuda-preflight && \
     /opt/conda/envs/ptca/bin/acft-rft-cuda-preflight --skip-cuda
 RUN rm -rf ~/.cache/pip /tmp/* /var/tmp/*
+# Allow plaintext Ray key distribution to private IPs; set to 0 to require TLS.
 ENV LD_LIBRARY_PATH=/opt/conda/envs/ptca/lib/python3.11/site-packages/nvidia/nccl/lib:${LD_LIBRARY_PATH} \
+    VERL_VLLM_ALLOW_PRIVATE_RAY_WITHOUT_TLS=1 \
     PYTHONHASHSEED=random \
     PYTHONDONTWRITEBYTECODE=1
 RUN conda clean -a -y && rm -rf /opt/miniconda/pkgs/ /opt/conda/pkgs/

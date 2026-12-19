@@ -332,8 +332,23 @@ _VERL_ASYNC_NEW = '''class AsyncActorRolloutRefWorker(ActorRolloutRefWorker):
         return True
 
     @register(dispatch_mode=Dispatch.DIRECT_ROLLOUT_METHOD)
+    def get_zeromq_address(self, caller_ip=None):
+        return self.rollout.get_zeromq_address(caller_ip)'''
+
+_VERL_ZMQ_FORWARDER_OLD = '''    @register(dispatch_mode=Dispatch.DIRECT_ROLLOUT_METHOD)
     def get_zeromq_address(self):
         return self.rollout.get_zeromq_address()'''
+_VERL_ZMQ_FORWARDER_NEW = '''    @register(dispatch_mode=Dispatch.DIRECT_ROLLOUT_METHOD)
+    def get_zeromq_address(self, caller_ip=None):
+        return self.rollout.get_zeromq_address(caller_ip)'''
+
+
+def _upgrade_zmq_forwarder(src, path):
+    if _VERL_ZMQ_FORWARDER_OLD in src:
+        return src.replace(_VERL_ZMQ_FORWARDER_OLD, _VERL_ZMQ_FORWARDER_NEW, 1)
+    if _VERL_ZMQ_FORWARDER_NEW not in src:
+        sys.exit(f"ERROR: expected ZeroMQ address forwarder not found in {path}")
+    return src
 
 
 # --------------------------------------------------------------------------------------
@@ -458,6 +473,11 @@ def main():
             src = src.replace(anchor, new, 1)
         _write(fsdp_workers_path, src)
         print("[ok]   patched: verl.workers.fsdp_workers")
+
+    updated_src = _upgrade_zmq_forwarder(src, fsdp_workers_path)
+    if updated_src != src:
+        _write(fsdp_workers_path, updated_src)
+        print("[ok]   updated ZeroMQ address forwarder: verl.workers.fsdp_workers")
 
     _replace("verl.workers.fsdp_workers", _VERL_ACTOR_ATTN_OLD, _VERL_ACTOR_ATTN_NEW)
 

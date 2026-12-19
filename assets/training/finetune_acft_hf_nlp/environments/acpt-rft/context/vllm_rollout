@@ -57,7 +57,7 @@ from verl.workers.rollout.vllm_rollout.utils import (
     VLLM_LORA_PATH,
     get_vllm_max_lora_rank,
 )
-from .zmq_auth import sign_message, verify_message, verify_ray_worker_tls
+from .zmq_auth import sign_message, validate_frame_size, verify_message, verify_ray_worker_transport
 
 logger = logging.getLogger(__file__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
@@ -136,10 +136,9 @@ class vLLMAsyncRollout(BaseRollout):
         with FileLock(f"/tmp/verl_vllm_zmq_{getpass.getuser()}.lock"):
             context = zmq.asyncio.Context()
             self.socket = context.socket(zmq.REP)
-            self.socket.setsockopt(
-                zmq.MAXMSGSIZE,
-                int(os.getenv("VERL_VLLM_ZMQ_MAX_MESSAGE_BYTES", str(64 << 20))),
-            )
+            self._zmq_max_frame_size = int(os.getenv("VERL_VLLM_ZMQ_MAX_MESSAGE_BYTES", str(64 << 20)))
+            validate_frame_size(self._zmq_max_frame_size)
+            self.socket.setsockopt(zmq.MAXMSGSIZE, self._zmq_max_frame_size)
             if socket_type == "ipc":
                 pid = os.getpid()
                 address = f"ipc:///tmp/verl_vllm_zmq_{pid}_{getpass.getuser()}.ipc"
@@ -174,15 +173,13 @@ class vLLMAsyncRollout(BaseRollout):
             try:
                 method, args, kwargs = pickle.loads(message)
                 result = await self._execute_method(method, *args, **kwargs)
+                response = pickle.dumps((True, result))
             except Exception as e:
                 logger.exception(f"vLLMAsyncRollout _loop_forever error: {e}")
-                result = e
-
-            try:
-                response = pickle.dumps(result)
-            except Exception as e:
-                logger.exception(f"vLLMAsyncRollout _loop_forever serialization error: {e}")
-                response = pickle.dumps(RuntimeError(f"Failed to serialize vLLM rollout RPC result: {e!r}"))
+                try:
+                    response = pickle.dumps((False, e))
+                except Exception:
+                    response = pickle.dumps((False, RuntimeError(f"vLLM rollout RPC failed: {e!r}")))
 
             await self.socket.send_multipart(sign_message(self._zmq_auth_key, sequence, response, "response"))
 
@@ -300,6 +297,6 @@ class vLLMAsyncRollout(BaseRollout):
 
     # ==================== server mode public methods ====================
 
-    def get_zeromq_address(self):
-        verify_ray_worker_tls(self.address)
-        return self.address, self._zmq_auth_key.hex()
+    def get_zeromq_address(self, caller_ip=None):
+        verify_ray_worker_transport(self.address, caller_ip)
+        return self.address, self._zmq_auth_key.hex(), self._zmq_max_frame_size
