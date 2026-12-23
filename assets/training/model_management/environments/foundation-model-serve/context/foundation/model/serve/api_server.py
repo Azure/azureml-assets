@@ -59,25 +59,6 @@ g_aacs_client = None
 
 TIMEOUT_KEEP_ALIVE = 30
 
-# NVIDIA_VISIBLE_DEVICES values that do not list specific GPUs. Managed endpoints set "void" and
-# expose the GPUs to the container by other means, so the devices must be detected instead.
-NVIDIA_VISIBLE_DEVICES_NON_ID_VALUES = {"", "all", "none", "void"}
-
-# Hop-by-hop headers describe a single connection (RFC 9110, section 7.6.1). The server sets its own,
-# and forwarding the engine's copy yields conflicting framing that upstream proxies reject.
-PROXY_EXCLUDED_RESPONSE_HEADERS = {
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "server",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "x-powered-by",
-}
-
 # --------------------------------------------------
 # FastAPI app
 # --------------------------------------------------
@@ -156,8 +137,9 @@ def _init_cuda_visible_devices():
     if "CUDA_VISIBLE_DEVICES" in os.environ:
         return
 
-    nvidia_visible_devices = os.environ.get("NVIDIA_VISIBLE_DEVICES", "").strip()
-    if nvidia_visible_devices.lower() not in NVIDIA_VISIBLE_DEVICES_NON_ID_VALUES:
+    # GPU ids always contain a digit; values such as "all" or "void" (managed endpoints) do not list GPUs
+    nvidia_visible_devices = os.environ.get("NVIDIA_VISIBLE_DEVICES", "")
+    if any(c.isdigit() for c in nvidia_visible_devices):
         # map the gpu ids to integers
         gpu_ids = nvidia_visible_devices.split(",")
         gpu_ids = [str(i) for i in range(len(gpu_ids)) if gpu_ids[i] != "-1"]
@@ -267,8 +249,10 @@ class ProxyMiddleware(BaseHTTPMiddleware):
                 await proxied.aclose()
                 await client.aclose()
 
+        # Connection-level headers are set by our own server; forwarding the engine's copy conflicts with them
+        excluded_headers = ["server", "x-powered-by", "connection", "keep-alive", "transfer-encoding"]
         headers = {k: v for k, v in proxied.headers.items()
-                   if k.lower() not in PROXY_EXCLUDED_RESPONSE_HEADERS}
+                   if k.lower() not in excluded_headers}
         return StreamingResponse(
             content=relay_body(),
             status_code=proxied.status_code,
