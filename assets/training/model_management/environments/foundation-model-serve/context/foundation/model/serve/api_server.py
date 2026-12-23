@@ -59,6 +59,25 @@ g_aacs_client = None
 
 TIMEOUT_KEEP_ALIVE = 30
 
+# NVIDIA_VISIBLE_DEVICES values that do not list specific GPUs. Managed endpoints set "void" and
+# expose the GPUs to the container by other means, so the devices must be detected instead.
+NVIDIA_VISIBLE_DEVICES_NON_ID_VALUES = {"", "all", "none", "void"}
+
+# Hop-by-hop headers describe a single connection (RFC 9110, section 7.6.1). The server sets its own,
+# and forwarding the engine's copy yields conflicting framing that upstream proxies reject.
+PROXY_EXCLUDED_RESPONSE_HEADERS = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "server",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "x-powered-by",
+}
+
 # --------------------------------------------------
 # FastAPI app
 # --------------------------------------------------
@@ -137,9 +156,10 @@ def _init_cuda_visible_devices():
     if "CUDA_VISIBLE_DEVICES" in os.environ:
         return
 
-    if "NVIDIA_VISIBLE_DEVICES" in os.environ and os.environ["NVIDIA_VISIBLE_DEVICES"] != "all":
+    nvidia_visible_devices = os.environ.get("NVIDIA_VISIBLE_DEVICES", "").strip()
+    if nvidia_visible_devices.lower() not in NVIDIA_VISIBLE_DEVICES_NON_ID_VALUES:
         # map the gpu ids to integers
-        gpu_ids = os.environ["NVIDIA_VISIBLE_DEVICES"].split(",")
+        gpu_ids = nvidia_visible_devices.split(",")
         gpu_ids = [str(i) for i in range(len(gpu_ids)) if gpu_ids[i] != "-1"]
     elif torch.cuda.is_available():
         gpu_ids = [str(i) for i in range(torch.cuda.device_count())]
@@ -206,39 +226,54 @@ class ProxyMiddleware(BaseHTTPMiddleware):
 
         safe_headers = {
             k: v for k, v in request.headers.items()
-            if k.lower() in ["content-type", "accept"]
+            if k.lower() in ["content-type", "accept", "accept-encoding"]
         }
+        # The body is relayed undecoded, so only allow encodings the client asked for.
+        safe_headers.setdefault("accept-encoding", "identity")
 
         client_host = request.client.host if request.client else "unknown"
 
         proxy_timeout = float(os.getenv("PROXY_TIMEOUT", "180"))  # Default 3 minutes
+        client = httpx.AsyncClient(timeout=proxy_timeout)
         try:
-            async with httpx.AsyncClient(timeout=proxy_timeout) as client:
-                proxied = await client.request(
+            proxied = await client.send(
+                client.build_request(
                     request.method,
                     url,
                     headers=safe_headers,
                     content=await request.body()
-                )
-
-            excluded_headers = ["server", "x-powered-by"]
-            headers = {k: v for k, v in proxied.headers.items()
-                       if k.lower() not in excluded_headers}
-
-            logger.info(
-                f"Proxied request from {client_host} "
-                f"{request.method} {request.url.path} -> {url} "
-                f"returned {proxied.status_code}"
-            )
-
-            return Response(
-                content=proxied.content,
-                status_code=proxied.status_code,
-                headers=headers
+                ),
+                stream=True
             )
         except Exception as e:
+            await client.aclose()
             logger.error(f"Proxy error for {url}: {e}")
             return JSONResponse({"error": "Downstream unavailable"}, status_code=502)
+
+        logger.info(
+            f"Proxied request from {client_host} "
+            f"{request.method} {request.url.path} -> {url} "
+            f"returned {proxied.status_code}"
+        )
+
+        async def relay_body():
+            try:
+                async for chunk in proxied.aiter_raw():
+                    yield chunk
+            except httpx.HTTPError as e:
+                logger.error(f"Proxy error while streaming from {url}: {e!r}")
+                raise
+            finally:
+                await proxied.aclose()
+                await client.aclose()
+
+        headers = {k: v for k, v in proxied.headers.items()
+                   if k.lower() not in PROXY_EXCLUDED_RESPONSE_HEADERS}
+        return StreamingResponse(
+            content=relay_body(),
+            status_code=proxied.status_code,
+            headers=headers
+        )
 
 
 def get_downstream_url():
