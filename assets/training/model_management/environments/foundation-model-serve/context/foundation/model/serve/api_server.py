@@ -137,9 +137,11 @@ def _init_cuda_visible_devices():
     if "CUDA_VISIBLE_DEVICES" in os.environ:
         return
 
-    if "NVIDIA_VISIBLE_DEVICES" in os.environ and os.environ["NVIDIA_VISIBLE_DEVICES"] != "all":
+    # GPU ids always contain a digit; values such as "all" or "void" (managed endpoints) do not list GPUs
+    nvidia_visible_devices = os.environ.get("NVIDIA_VISIBLE_DEVICES", "")
+    if any(c.isdigit() for c in nvidia_visible_devices):
         # map the gpu ids to integers
-        gpu_ids = os.environ["NVIDIA_VISIBLE_DEVICES"].split(",")
+        gpu_ids = nvidia_visible_devices.split(",")
         gpu_ids = [str(i) for i in range(len(gpu_ids)) if gpu_ids[i] != "-1"]
     elif torch.cuda.is_available():
         gpu_ids = [str(i) for i in range(torch.cuda.device_count())]
@@ -206,39 +208,56 @@ class ProxyMiddleware(BaseHTTPMiddleware):
 
         safe_headers = {
             k: v for k, v in request.headers.items()
-            if k.lower() in ["content-type", "accept"]
+            if k.lower() in ["content-type", "accept", "accept-encoding"]
         }
+        # The body is relayed undecoded, so only allow encodings the client asked for.
+        safe_headers.setdefault("accept-encoding", "identity")
 
         client_host = request.client.host if request.client else "unknown"
 
         proxy_timeout = float(os.getenv("PROXY_TIMEOUT", "180"))  # Default 3 minutes
+        client = httpx.AsyncClient(timeout=proxy_timeout)
         try:
-            async with httpx.AsyncClient(timeout=proxy_timeout) as client:
-                proxied = await client.request(
+            proxied = await client.send(
+                client.build_request(
                     request.method,
                     url,
                     headers=safe_headers,
                     content=await request.body()
-                )
-
-            excluded_headers = ["server", "x-powered-by"]
-            headers = {k: v for k, v in proxied.headers.items()
-                       if k.lower() not in excluded_headers}
-
-            logger.info(
-                f"Proxied request from {client_host} "
-                f"{request.method} {request.url.path} -> {url} "
-                f"returned {proxied.status_code}"
-            )
-
-            return Response(
-                content=proxied.content,
-                status_code=proxied.status_code,
-                headers=headers
+                ),
+                stream=True
             )
         except Exception as e:
+            await client.aclose()
             logger.error(f"Proxy error for {url}: {e}")
             return JSONResponse({"error": "Downstream unavailable"}, status_code=502)
+
+        logger.info(
+            f"Proxied request from {client_host} "
+            f"{request.method} {request.url.path} -> {url} "
+            f"returned {proxied.status_code}"
+        )
+
+        async def relay_body():
+            try:
+                async for chunk in proxied.aiter_raw():
+                    yield chunk
+            except httpx.HTTPError as e:
+                logger.error(f"Proxy error while streaming from {url}: {e!r}")
+                raise
+            finally:
+                await proxied.aclose()
+                await client.aclose()
+
+        # Connection-level headers are set by our own server; forwarding the engine's copy conflicts with them
+        excluded_headers = ["server", "x-powered-by", "connection", "keep-alive", "transfer-encoding"]
+        headers = {k: v for k, v in proxied.headers.items()
+                   if k.lower() not in excluded_headers}
+        return StreamingResponse(
+            content=relay_body(),
+            status_code=proxied.status_code,
+            headers=headers
+        )
 
 
 def get_downstream_url():
