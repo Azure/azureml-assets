@@ -1008,6 +1008,35 @@ class TestOutputQualityEvaluatorBehavior:
         with pytest.raises(EvaluationException):
             evaluator(query=VALID_QUERY, response=VALID_RESPONSE)
 
+    @pytest.mark.parametrize("member, score, expected", [
+        ("task_completion", "1", 1),
+        ("fluency", "4", 4),
+        ("fluency", " 2.5 ", 2.5),
+    ])
+    def test_numeric_string_member_score_is_scored(self, member, score, expected):
+        """A judge that writes its score as a numeric string is scored, as the SDK's evaluators do."""
+        evaluator = _mock_flows(
+            _make_evaluator(),
+            _all_completed_llm_output(score_overrides={member: score}),
+        )
+        result = evaluator(query=VALID_QUERY, response=VALID_RESPONSE)
+        member_result = result["output_quality_evaluators"][member]
+        assert member_result["score"] == expected
+        assert type(member_result["score"]) is type(expected)
+        assert result[f"{member}_score"] == expected
+        assert member_result["passed"] is (expected >= evaluator._threshold_for(member))
+
+    @pytest.mark.parametrize("score", ["pass", "NaN", float("nan"), float("inf")])
+    def test_non_numeric_or_non_finite_member_score_raises(self, score):
+        """A score that is not a finite number raises, naming the raw value and its type."""
+        evaluator = _mock_flows(
+            _make_evaluator(),
+            _all_completed_llm_output(score_overrides={"fluency": score}),
+        )
+        with pytest.raises(EvaluationException) as raised:
+            evaluator(query=VALID_QUERY, response=VALID_RESPONSE)
+        assert f"Invalid score value for fluency: {score!r} ({type(score).__name__})." in str(raised.value)
+
     def test_do_eval_missing_response_raises(self):
         """The direct evaluation path requires a response."""
         evaluator = _mock_flows(_make_evaluator(), _all_completed_llm_output())

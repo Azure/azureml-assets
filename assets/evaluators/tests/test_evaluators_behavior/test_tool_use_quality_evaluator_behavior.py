@@ -537,6 +537,36 @@ class TestToolUseQualityEvaluatorBehavior:
         with pytest.raises(EvaluationException):
             evaluator(query=VALID_QUERY, response=VALID_RESPONSE, tool_definitions=VALID_TOOL_DEFINITIONS)
 
+    @pytest.mark.parametrize("member, score, expected", [
+        ("tool_output_utilization", "1", 1),
+        ("tool_call_accuracy", "4", 4),
+        ("tool_call_accuracy", " 2.5 ", 2.5),
+    ])
+    def test_numeric_string_member_score_is_scored(self, member, score, expected):
+        """A judge that writes its score as a numeric string is scored, as the SDK's evaluators do."""
+        evaluator = _mock_flows(
+            _make_evaluator(),
+            _all_completed_llm_output(score_overrides={member: score}),
+        )
+        result = evaluator(query=VALID_QUERY, response=VALID_RESPONSE, tool_definitions=VALID_TOOL_DEFINITIONS)
+        member_result = result["tool_use_quality_evaluators"][member]
+        assert member_result["score"] == expected
+        assert type(member_result["score"]) is type(expected)
+        assert result[f"{member}_score"] == expected
+        assert member_result["passed"] is (expected >= evaluator._threshold_for(member))
+
+    @pytest.mark.parametrize("score", ["pass", "NaN", float("nan"), float("inf")])
+    def test_non_numeric_or_non_finite_member_score_raises(self, score):
+        """A score that is not a finite number raises, naming the raw value and its type."""
+        evaluator = _mock_flows(
+            _make_evaluator(),
+            _all_completed_llm_output(score_overrides={"tool_output_utilization": score}),
+        )
+        with pytest.raises(EvaluationException) as raised:
+            evaluator(query=VALID_QUERY, response=VALID_RESPONSE, tool_definitions=VALID_TOOL_DEFINITIONS)
+        expected = f"Invalid score value for tool_output_utilization: {score!r} ({type(score).__name__})."
+        assert expected in str(raised.value)
+
     # endregion
 
     # region skip / not-applicable handling
@@ -1059,7 +1089,7 @@ def test_native_decision_rubrics_and_init_schema():
             assert member["result"]["type"] == ("score" if name == "tool_call_accuracy" else "noul")
             assert len(member["result"]["criteria"]) == (5 if name == "tool_call_accuracy" else 2)
     spec = yaml.safe_load((root.parent / "spec.yaml").read_text(encoding="utf-8"))
-    assert spec["version"] == 7
+    assert spec["version"] == 8
     schema = spec["initParameterSchema"]
     config = {key: value for key, value in _native_decision_CONFIG.items() if key != "api_key"}
     assert "model_config" not in schema["properties"]

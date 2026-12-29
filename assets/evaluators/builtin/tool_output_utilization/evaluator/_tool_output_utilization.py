@@ -3,6 +3,7 @@
 
 import os
 import json
+import math
 import logging
 from copy import deepcopy
 from enum import Enum
@@ -694,6 +695,44 @@ class ToolOutputUtilizationEvaluator(ModelEvaluatorBase[Union[str, float]]):
             "sample_output": prompty_output.get("sample_output", ""),
         }
 
+    @staticmethod
+    def _unusable_judge_output(llm_output: Dict) -> Optional[str]:
+        """Return why the judge's output cannot be graded, or None when it holds a usable score.
+
+        A judge that reports an error, or whose score is missing, null, a boolean or not a
+        finite number, is not graded: {"status": "error", "score": 5} -> "The judge reported an error."
+        """
+        if llm_output.get("status") == "error":
+            return "The judge reported an error."
+        score = llm_output.get("score")
+        if score is None:
+            return "Evaluator returned a missing or null score."
+        try:
+            usable = not isinstance(score, bool) and math.isfinite(float(score))
+        except (TypeError, ValueError):
+            usable = False
+        return None if usable else f"Evaluator returned an invalid score: {score!r}."
+
+    def _unscored_error_result(self, message: str, llm_output: Dict, prompty_output: Dict) -> Dict:
+        """Return an error row without a grade that keeps the judge's reason and usage."""
+        reason = llm_output.get("reason")
+        properties = llm_output.get("properties")
+        judge_properties = properties if isinstance(properties, dict) else {}
+        token_metadata = self._get_token_metadata(prompty_output)
+        result = {
+            self._result_key: None,
+            f"{self._result_key}_score": None,
+            f"{self._result_key}_passed": None,
+            f"{self._result_key}_result": "error",
+            f"{self._result_key}_reason": f"{message} {reason}" if reason else message,
+            f"{self._result_key}_status": "error",
+            f"{self._result_key}_threshold": self._threshold,
+            f"{self._result_key}_properties": {**judge_properties, **token_metadata},
+        }
+        # Add top-level token metadata fields for backward compatibility.
+        result.update({f"{self._result_key}_{key}": value for key, value in token_metadata.items()})
+        return result
+
     @override
     async def _do_eval(self, eval_input: Dict) -> Dict[str, Union[float, str]]:  # type: ignore[override]
         """Do Tool Output Utilization evaluation.
@@ -771,7 +810,10 @@ class ToolOutputUtilizationEvaluator(ModelEvaluatorBase[Union[str, float]]):
                 result.update({f"{self._result_key}_{key}": value for key, value in token_metadata.items()})
                 return result
 
-            score = float(llm_output.get("score", 0))
+            unusable = self._unusable_judge_output(llm_output)
+            if unusable is not None:
+                return self._unscored_error_result(unusable, llm_output, prompty_output_dict)
+            score = float(llm_output["score"])
             score_result = "pass" if score >= 1.0 else "fail"
             reason = llm_output.get("reason", "")
             llm_properties = llm_output.get("properties", {}) or {}
