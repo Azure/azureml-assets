@@ -1,19 +1,21 @@
-# Build ORAS and Trivy with the latest patched Go release, including the
-# net/http security fix in Go 1.27.4 (CVE-2026-97054).
-ARG GO_VERSION=1.27.4
-# Trivy v0.77.0 links go.opentelemetry.io/otel/sdk and otel/trace v1.47.0 (CVE-2026-128085)
-# and golang.org/x/net v0.62.0 in both the source build and the upstream download; that
-# download is built with Go 1.27.4.
+# Build ORAS and Trivy with the latest patched Go release. Go 1.27.5 fixes CVE-2026-97044,
+# CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053 in the
+# net/http, mime and encoding/json packages.
+ARG GO_VERSION=1.27.5
+# Trivy v0.77.0 links go.opentelemetry.io/otel/sdk and otel/trace v1.47.0 (CVE-2026-128085).
+# Its upstream download is built with Go 1.27.4 and golang.org/x/net v0.62.0, so it lacks the
+# fixes above; the source build adds them.
 ARG TRIVY_VERSION=0.77.0
-# ORAS v1.4.0 (oras-go v3); its upstream download is built with Go 1.26.11, which fixes the
-# Go 1.26.9 standard-library vulnerabilities in the v1.3.x downloads.
+# ORAS v1.4.0 (oras-go v3); its upstream download is built with Go 1.26.11, which also lacks
+# those fixes.
 ARG ORAS_VERSION=1.4.0
 
 # Mode toggles: "build" (compile from source with patched Go + deps) or
 # "install" (download the upstream release binary). Both default to "build" so the
 # shipped binaries link the pinned GO_VERSION regardless of how upstream releases
 # were built. Flip an individual ARG to "install" at build time (e.g.
-# `--build-arg TRIVY_MODE=install`) when the upstream release is clean.
+# `--build-arg TRIVY_MODE=install`) only when the upstream release is clean; the pinned
+# Trivy and ORAS downloads currently are not (see the version notes above).
 ARG TRIVY_MODE=build
 ARG ORAS_MODE=build
 
@@ -65,8 +67,8 @@ FROM oras-${ORAS_MODE} AS oras-final
 # =========================================
 # Builder: compile Trivy with patched Go + deps
 # =========================================
-# Build Trivy from source so it links a patched Go stdlib (GO_VERSION).
-# The selected release already carries the required module security fixes.
+# Build Trivy from source so it links a patched Go stdlib (GO_VERSION) and the module fix
+# pinned below.
 FROM ubuntu:24.04 AS trivy-build
 ARG GO_VERSION
 ARG TRIVY_VERSION
@@ -79,8 +81,12 @@ RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go
  && rm /tmp/go.tar.gz
 ENV PATH=/usr/local/go/bin:$PATH
 # Build env replicates trivy's magefile (CGO disabled, jsonv2 experiment, version ldflag).
+# Trivy v0.77.0 still needs golang.org/x/net 0.64.0: CVE-2026-97044, CVE-2026-97047.
+# Drop the override once the Trivy release includes that version or newer.
 RUN git clone --depth 1 --branch v${TRIVY_VERSION} https://github.com/aquasecurity/trivy.git /tmp/trivy \
  && cd /tmp/trivy \
+ && go get golang.org/x/net@v0.64.0 \
+ && go mod tidy \
  && CGO_ENABLED=0 GOEXPERIMENT=jsonv2 go build \
       -ldflags="-s -w -X=github.com/aquasecurity/trivy/pkg/version/app.ver=${TRIVY_VERSION}" \
       -o /out/trivy ./cmd/trivy \
