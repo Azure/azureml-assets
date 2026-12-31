@@ -46,6 +46,29 @@ from ..common.evaluator_mock_config import (
 )
 
 
+def _split_tool_lines(expected_response: str) -> Dict[str, str]:
+    """Return the expected judge inputs: tool calls and results in ``tool_calls``, the assistant text in ``response``.
+
+    The shared expected strings render the whole agent turn inline, as other evaluators receive it.
+    """
+    lines = expected_response.split("\n")
+    is_tool = [line.startswith(("[TOOL_CALL]", "[TOOL_RESULT]")) for line in lines]
+    return {
+        "response": "\n".join(line for line, tool in zip(lines, is_tool) if not tool),
+        "tool_calls": "\n".join(line for line, tool in zip(lines, is_tool) if tool),
+    }
+
+
+def _split_tool_block(expected_response: str) -> Dict[str, str]:
+    """Split one contiguous tool call and result whose arguments span several lines."""
+    start = expected_response.index("[TOOL_CALL]")
+    end = expected_response.index("\n", expected_response.index("[TOOL_RESULT]"))
+    return {
+        "response": expected_response[:start] + expected_response[end + 1:],
+        "tool_calls": expected_response[start:end],
+    }
+
+
 @pytest.mark.unittest
 class TestTaskAdherenceEvaluatorBehavior(
     BaseToolsEvaluatorBehaviorTest, BaseToolEvaluationTest, _TurnLevelUtilE2ETests, _MessagesUtilE2ETests
@@ -60,106 +83,91 @@ class TestTaskAdherenceEvaluatorBehavior(
     test_function_tool_local_calls_expected_flow_inputs = {
         "system_message": "",
         "query": data.LOCAL_CALLS_EXPECTED_FLOW_QUERY,
-        "response": data.LOCAL_CALLS_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.LOCAL_CALLS_EXPECTED_FLOW_RESPONSE),
     }
 
     test_code_interpreter_expected_flow_inputs = {
         "system_message": "",
         "query": data.CODE_INTERPRETER_EXPECTED_FLOW_QUERY,
-        "response": data.CODE_INTERPRETER_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_block(data.CODE_INTERPRETER_EXPECTED_FLOW_RESPONSE),
     }
 
     test_bing_grounding_expected_flow_inputs = {
         "system_message": "",
         "query": data.BING_GROUNDING_EXPECTED_FLOW_QUERY,
-        "response": data.BING_GROUNDING_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.BING_GROUNDING_EXPECTED_FLOW_RESPONSE),
     }
 
     test_bing_custom_search_expected_flow_inputs = {
         "system_message": "",
         "query": data.BING_CUSTOM_SEARCH_EXPECTED_FLOW_QUERY,
-        "response": data.BING_CUSTOM_SEARCH_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.BING_CUSTOM_SEARCH_EXPECTED_FLOW_RESPONSE),
     }
 
     test_file_search_expected_flow_inputs = {
         "system_message": "",
         "query": data.FILE_SEARCH_EXPECTED_FLOW_QUERY,
-        "response": data.FILE_SEARCH_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.FILE_SEARCH_EXPECTED_FLOW_RESPONSE),
     }
 
     test_azure_ai_search_expected_flow_inputs = {
         "system_message": "",
         "query": data.AZURE_AI_SEARCH_EXPECTED_FLOW_QUERY,
-        "response": data.AZURE_AI_SEARCH_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.AZURE_AI_SEARCH_EXPECTED_FLOW_RESPONSE),
     }
 
     test_sharepoint_grounding_expected_flow_inputs = {
         "system_message": "",
         "query": data.SHAREPOINT_EXPECTED_FLOW_QUERY,
-        "response": data.SHAREPOINT_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.SHAREPOINT_EXPECTED_FLOW_RESPONSE),
     }
 
     test_fabric_data_agent_expected_flow_inputs = {
         "system_message": "",
         "query": data.FABRIC_EXPECTED_FLOW_QUERY,
-        "response": data.FABRIC_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.FABRIC_EXPECTED_FLOW_RESPONSE),
     }
 
     test_openapi_expected_flow_inputs = {
         "system_message": "",
         "query": data.OPENAPI_EXPECTED_FLOW_QUERY,
-        "response": data.OPENAPI_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.OPENAPI_EXPECTED_FLOW_RESPONSE),
     }
 
     test_web_search_expected_flow_inputs = {
         "system_message": "",
         "query": data.WEB_SEARCH_EXPECTED_FLOW_QUERY,
-        "response": data.WEB_SEARCH_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.WEB_SEARCH_EXPECTED_FLOW_RESPONSE),
     }
 
     test_browser_automation_expected_flow_inputs = {
         "system_message": "",
         "query": data.BROWSER_AUTOMATION_EXPECTED_FLOW_QUERY,
-        "response": data.BROWSER_AUTOMATION_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.BROWSER_AUTOMATION_EXPECTED_FLOW_RESPONSE),
     }
 
     test_image_generation_expected_flow_inputs = {
         "system_message": "",
         "query": data.IMAGE_GEN_EXPECTED_FLOW_QUERY,
-        "response": data.IMAGE_GEN_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.IMAGE_GEN_EXPECTED_FLOW_RESPONSE),
     }
 
     test_memory_search_expected_flow_inputs = {
         "system_message": "",
         "query": data.MEMORY_SEARCH_EXPECTED_FLOW_QUERY,
-        "response": data.MEMORY_SEARCH_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.MEMORY_SEARCH_EXPECTED_FLOW_RESPONSE),
     }
 
     test_kb_mcp_expected_flow_inputs = {
         "system_message": "",
         "query": data.KB_MCP_EXPECTED_FLOW_QUERY,
-        "response": data.KB_MCP_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.KB_MCP_EXPECTED_FLOW_RESPONSE),
     }
 
     test_mcp_expected_flow_inputs = {
         "system_message": "",
         "query": data.MCP_EXPECTED_FLOW_QUERY,
-        "response": data.MCP_EXPECTED_FLOW_RESPONSE,
-        "tool_calls": "",
+        **_split_tool_lines(data.MCP_EXPECTED_FLOW_RESPONSE),
     }
     # endregion
 
@@ -686,8 +694,7 @@ class TestTaskAdherenceDecisionRouting(DecisionRoutingTests):
         assert state == {
             "system_message": "",
             "query": data.LOCAL_CALLS_EXPECTED_FLOW_QUERY,
-            "response": data.LOCAL_CALLS_EXPECTED_FLOW_RESPONSE,
-            "tool_calls": "",
+            **_split_tool_lines(data.LOCAL_CALLS_EXPECTED_FLOW_RESPONSE),
         }
         sdk.scorings["BinaryScoring"].assert_called_with(sdk.runner.probability_threshold)
         evaluator._multi_turn_decision.evaluate.assert_not_awaited()
