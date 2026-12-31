@@ -72,6 +72,7 @@ except ImportError:  # azure-ai-evaluation 1.17.x (backward compat; remove when 
 try:  # azure-ai-evaluation >= 1.18.1
     from azure.ai.evaluation._common.constants import EvaluationLevel
     from azure.ai.evaluation._common.utils import (
+        _get_agent_response,
         _resolve_evaluation_level,
         _wrap_string_messages,
         _merge_query_response_messages,
@@ -916,35 +917,8 @@ class TaskAdherenceEvaluator(ModelEvaluatorBase[Union[str, float]]):
         elif isinstance(query_messages, str):
             user_query = query_messages
 
-        # Reformat response and separate assistant messages from tool calls
-        response_messages = reformat_agent_response(eval_input["response"], logger, include_tool_messages=True)
-        assistant_response = ""
-        tool_calls = ""
-
-        # Parse response messages to extract assistant response and tool calls
-        if isinstance(response_messages, list):
-            assistant_parts = []
-            tool_parts = []
-            for msg in response_messages:
-                if isinstance(msg, dict):
-                    role = msg.get("role", "")
-                    if role == "assistant":
-                        content = msg.get("content", "")
-                        if isinstance(content, list):
-                            for item in content:
-                                if isinstance(item, dict):
-                                    if item.get("type", None) in ("text", "input_text", "output_text"):
-                                        assistant_parts.append(item.get("text", ""))
-                                    elif item.get("type") == "tool_call":
-                                        tool_parts.append(str(item.get("tool_call", "")))
-                        else:
-                            assistant_parts.append(str(content))
-                    elif role == "tool":
-                        tool_parts.append(str(msg))
-            assistant_response = "\n".join(assistant_parts)
-            tool_calls = "\n".join(tool_parts)
-        elif isinstance(response_messages, str):
-            assistant_response = response_messages
+        # Separate the assistant's text from its tool calls so the judge sees both in their own fields.
+        assistant_response, tool_calls = self._split_response_and_tool_calls(eval_input["response"])
 
         # Prepare inputs for prompty
         prompty_input = {
@@ -962,6 +936,26 @@ class TaskAdherenceEvaluator(ModelEvaluatorBase[Union[str, float]]):
             )
         prompty_output_dict = await self._flow(timeout=self._LLM_CALL_TIMEOUT, **prompty_input)
         return self._parse_prompty_output(prompty_output_dict)
+
+    @staticmethod
+    def _split_response_and_tool_calls(response: Any) -> Tuple[Any, str]:
+        """Return the assistant text and the formatted tool calls and results of a response.
+
+        ``reformat_agent_response`` flattens messages to one string, so tool calls are taken from the
+        structured messages before flattening. A response that cannot be parsed keeps the legacy
+        behavior: everything is passed as the response and ``tool_calls`` stays empty.
+        """
+        if not isinstance(response, list):
+            return reformat_agent_response(response, logger, include_tool_messages=True), ""
+        try:
+            text_lines = _get_agent_response(response, include_tool_messages=False)
+            all_lines = _get_agent_response(response, include_tool_messages=True)
+        except Exception:  # pylint: disable=broad-except
+            all_lines = []
+        tool_lines = [line for line in all_lines if line.startswith(("[TOOL_CALL]", "[TOOL_RESULT]"))]
+        if not tool_lines:
+            return reformat_agent_response(response, logger, include_tool_messages=True), ""
+        return "\n".join(text_lines), "\n".join(tool_lines)
 
     async def _do_eval_conversation(self, eval_input: Dict[str, Any]) -> Dict[str, Union[float, str, bool]]:
         """Evaluate task adherence across a full conversation."""
